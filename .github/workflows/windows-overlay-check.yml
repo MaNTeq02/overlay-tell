@@ -1,5 +1,10 @@
 name: Windows overlay verification
-on: push
+on:
+  push:
+    branches: [main]
+    paths: ['**.go', 'go.mod', '.github/workflows/windows-overlay-check.yml']
+  pull_request:
+    paths: ['**.go', 'go.mod', '.github/workflows/windows-overlay-check.yml']
 permissions:
   contents: read
 jobs:
