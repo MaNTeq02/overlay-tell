@@ -4,7 +4,7 @@
 
 ## دانلود و اجرا
 
-1. از [آخرین Release](https://github.com/MaNTeq02/overlay-tell/releases/latest) فایل `TelegramCallOverlay.exe` را برای ویندوز ۶۴ بیتی Intel/AMD دانلود و اجرا کنید. برای Windows on ARM فایل `TelegramCallOverlay-arm64.exe` را بگیرید.
+1. برای ویندوز ۶۴ بیتی Intel/AMD، [TelegramCallOverlay.exe](../../raw/main/downloads/TelegramCallOverlay.exe) را دانلود و اجرا کنید. برای Windows on ARM، [TelegramCallOverlay-arm64.exe](../../raw/main/downloads/TelegramCallOverlay-arm64.exe) را بگیرید.
 2. تماس را در Telegram Desktop باز کنید و روی پنجرهٔ تماس کلیک کنید.
 3. کلیدهای **Ctrl + Alt + T** را بزنید. پنجرهٔ انتخاب‌شده بالای پنجره‌های عادی ویندوز می‌ماند. جای پنجره و اندازه‌اش را با امکانات خود تلگرام تنظیم کنید.
 4. برای برداشتن حالت شناور، همان میان‌بر را دوباره بزنید یا برنامهٔ Overlay را ببندید.
