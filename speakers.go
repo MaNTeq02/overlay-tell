@@ -1,92 +1,205 @@
 package main
 
-import "image"
+import (
+	"image"
+	"image/color"
+	"math"
+)
 
-// The anchor is the centre of the first participant's microphone. Scan only
-// this column. The second check looks for Telegram's green speaking status
-// beside the avatar so green controls below the list cannot light up a tile.
-func speakerRows(pixels []byte, size, anchor image.Point, dpi int) []image.Rectangle {
-	if size.X < 80 || size.Y < 24 || len(pixels)/4/size.X < size.Y ||
-		!anchor.In(image.Rectangle{Max: size}) {
-		return nil
+type callFrame struct {
+	pixels []byte // BGRA from Windows Graphics Capture
+	size   image.Point
+}
+
+func (f callFrame) at(x, y int) color.NRGBA {
+	i := (y*f.size.X + x) * 4
+	return color.NRGBA{f.pixels[i+2], f.pixels[i+1], f.pixels[i], 255}
+}
+func green(c color.NRGBA) bool {
+	return c.G > 105 && int(c.G)-int(c.R) > 28 && int(c.G)-int(c.B) > 18
+}
+
+type participant struct {
+	avatar, name image.Rectangle
+	background   color.NRGBA
+	centerY      int
+	unit         float64 // Telegram UI scale inferred from the painted mic
+}
+
+func distance(a, b color.NRGBA) int {
+	return max(abs(int(a.R)-int(b.R)), abs(int(a.G)-int(b.G)), abs(int(a.B)-int(b.B)))
+}
+func abs(n int) int {
+	if n < 0 {
+		return -n
 	}
-	scale := func(n int) int { return max(1, n*dpi/96) }
-	isGreen := func(x, y int) bool {
-		i := (y*size.X + x) * 4
-		b, g, r := int(pixels[i]), int(pixels[i+1]), int(pixels[i+2])
-		return g > 105 && g-r > 28 && g-b > 18
+	return n
+}
+
+// The compact Telegram layout uses a 40-unit avatar and a 52-unit row.
+// Read just the name above the mic centre, then trim the solid row background.
+// Preserve the rendered glyphs, including Persian shaping and emoji.
+func (f callFrame) participantAt(mic image.Rectangle) (participant, bool) {
+	cy := (mic.Min.Y + mic.Max.Y) / 2
+	cx := (mic.Min.X + mic.Max.X) / 2
+	unit := float64(mic.Dy()) / 18
+	s := func(n int) int { return int(math.Round(float64(n) * unit)) }
+	leftAvatar := cx > f.size.X/2
+	ax := f.size.X - 1 - cx
+	if leftAvatar {
+		ax += s(4)
+	} else {
+		ax -= s(4)
 	}
-	left := max(0, anchor.X-scale(16))
-	right := min(size.X, anchor.X+scale(16)+1)
-	onRight := anchor.X > size.X/2
-	var result []image.Rectangle
-	start, last, greenCount, x0, x1 := -1, 0, 0, right, left
-	finish := func() {
-		if start < 0 {
-			return
+	r := s(20)
+	avatar := image.Rect(ax-r, cy-r, ax+r, cy+r)
+	list := image.Rectangle{Max: f.size}
+	if !avatar.In(list) {
+		return participant{}, false
+	}
+	x0, x1 := ax+r+s(2), cx-s(16)
+	if !leftAvatar {
+		x0, x1 = cx+s(16), ax-r-s(2)
+	}
+	if x1 <= x0 {
+		return participant{}, false
+	}
+	line := image.Rect(x0, cy-s(23), x1, cy).Intersect(list)
+	if line.Empty() {
+		return participant{}, false
+	}
+	// The speaking status is on the baseline below the name in both layouts.
+	n := 0
+	for y := cy + 1; y < min(f.size.Y, cy+s(22)) && n < s(8); y++ {
+		for x := line.Min.X; x < line.Max.X; x++ {
+			if green(f.at(x, y)) {
+				n++
+			}
 		}
-		h, w := last-start+1, x1-x0+1
-		if h < scale(6) || h > scale(40) || w < scale(3) || w > h*2 || greenCount*100 > 88*w*h {
-			return
+	}
+	if n < s(8) {
+		return participant{}, false
+	}
+	counts := map[color.NRGBA]int{}
+	var bg color.NRGBA
+	for y := line.Min.Y; y < line.Max.Y; y += 2 {
+		for x := line.Min.X; x < line.Max.X; x += 3 {
+			c := f.at(x, y)
+			counts[c]++
+			if counts[c] > counts[bg] {
+				bg = c
+			}
 		}
-		// In the compact call layout a row is about three microphone heights.
-		center := (start + last) / 2
-		half := min(scale(60), max(scale(15), h*14/10))
-		// Require green in the name/status area, skipping both avatars and mics.
-		tx0, tx1 := scale(57), left-scale(8)
-		if !onRight {
-			tx0, tx1 = right+scale(8), size.X-scale(57)
+	}
+	var ink image.Rectangle
+	for y := line.Min.Y; y < line.Max.Y; y++ {
+		for x := line.Min.X; x < line.Max.X; x++ {
+			if distance(f.at(x, y), bg) > 26 {
+				ink = ink.Union(image.Rect(x, y, x+1, y+1))
+			}
 		}
-		tx0 = max(0, tx0)
-		tx1 = min(size.X, tx1)
-		textPixels := 0
-		for y := center; y < min(size.Y, center+half); y++ {
-			for x := tx0; x < tx1; x++ {
-				if isGreen(x, y) {
-					textPixels++
+	}
+	if ink.Empty() {
+		return participant{}, false
+	}
+	return participant{avatar, ink.Inset(-1).Intersect(line), bg, cy, unit}, true
+}
+
+// Find individual green components at either edge of the member list. A mic
+// has a narrow stem centred below a wider body. The second green mark in its
+// status line distinguishes a speaker from decorative icons and call controls.
+func (f callFrame) scanMics(area image.Rectangle, dpi int) []participant {
+	w, h := area.Dx(), area.Dy()
+	mask := make([]bool, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			mask[y*w+x] = green(f.at(x+area.Min.X, y+area.Min.Y))
+		}
+	}
+	join := max(2, 3*dpi/96) // the capsule and cradle are separate strokes
+	var out []participant
+	var queue []int
+	for i, lit := range mask {
+		if !lit {
+			continue
+		}
+		mask[i] = false
+		queue = append(queue[:0], i)
+		x0, y0, x1, y1 := i%w, i/w, i%w, i/w
+		for head := 0; head < len(queue); head++ {
+			p := queue[head]
+			x, y := p%w, p/w
+			x0 = min(x0, x)
+			y0 = min(y0, y)
+			x1 = max(x1, x)
+			y1 = max(y1, y)
+			for ny := max(0, y-join); ny <= min(h-1, y+join); ny++ {
+				for nx := max(0, x-join); nx <= min(w-1, x+join); nx++ {
+					j := ny*w + nx
+					if mask[j] {
+						mask[j] = false
+						queue = append(queue, j)
+					}
 				}
 			}
-			if textPixels >= scale(8) {
-				break
+		}
+		mw, mh := x1-x0+1, y1-y0+1
+		if mh < max(7, 7*dpi/144) || mh > 48*dpi/96 || mw*10 < mh*5 || mw*10 > mh*11 || len(queue)*10 > mw*mh*8 {
+			continue
+		}
+		end0, end1 := x1, x0
+		for _, p := range queue {
+			if p/w >= y1-max(0, mh/12-1) {
+				end0 = min(end0, p%w)
+				end1 = max(end1, p%w)
 			}
 		}
-		if textPixels < scale(8) {
-			return
+		if (end1-end0+1)*10 > mw*6 || abs(end0+end1-x0-x1) > mw/2 {
+			continue
 		}
-		// Keep the avatar and original name glyphs, including custom emoji and RTL text.
-		row := image.Rect(0, max(0, center-half), size.X, min(size.Y, center+half+1))
-		if onRight {
-			row.Max.X = left
-		} else {
-			row.Min.X = right
+		box := image.Rect(x0, y0, x1+1, y1+1).Add(area.Min)
+		cx := (box.Min.X + box.Max.X) / 2
+		inset := min(cx, f.size.X-1-cx)
+		if inset < mh*3/2 || inset > mh*4 {
+			continue
 		}
-		if !row.Empty() {
-			result = append(result, row)
+		if p, ok := f.participantAt(box); ok {
+			out = append(out, p)
 		}
 	}
-	for y := max(0, anchor.Y-scale(28)); y < size.Y; y++ {
-		count := 0
-		for x := left; x < right; x++ {
-			if isGreen(x, y) {
-				count++
-				x0 = min(x0, x)
-				x1 = max(x1, x)
-			}
-		}
-		if count > 0 {
-			if start < 0 {
-				start = y
-			}
-			last = y
-			greenCount += count
-		} else if start >= 0 && y-last > scale(2) {
-			finish()
-			start = -1
-			greenCount = 0
-			x0 = right
-			x1 = left
-		}
+	return out
+}
+
+func (f callFrame) speakers(anchor image.Point, dpi int) []participant {
+	if f.size.X < 80 || f.size.Y < 24 || len(f.pixels)/4/f.size.X < f.size.Y || !anchor.In(image.Rectangle{Max: f.size}) {
+		return nil
 	}
-	finish()
-	return result
+	start := max(0, anchor.Y-35*dpi/96)
+	edge := min(f.size.X/3, 96*dpi/96)
+	// The pointer selects the window and list start, not its handedness. A
+	// green detail in a portrait can also look like a mic; on the real mic's
+	// side the name starts beside the opposite avatar, as in Telegram's layout.
+	right := f.scanMics(image.Rect(f.size.X-edge, start, f.size.X, f.size.Y), dpi)
+	left := f.scanMics(image.Rect(0, start, edge, f.size.Y), dpi)
+	if len(left) == 0 {
+		return right
+	}
+	if len(right) == 0 {
+		return left
+	}
+	alignment := func(ps []participant, avatarOnLeft bool) float64 {
+		var sum float64
+		for _, p := range ps {
+			gap := p.avatar.Min.X - p.name.Max.X
+			if avatarOnLeft {
+				gap = p.name.Min.X - p.avatar.Max.X
+			}
+			sum += math.Abs(float64(gap)/p.unit - 11)
+		}
+		return sum / float64(len(ps))
+	}
+	if alignment(left, false) < alignment(right, true) {
+		return left
+	}
+	return right
 }

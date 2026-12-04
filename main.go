@@ -122,13 +122,6 @@ type bitmapHeader struct {
 	xppm, yppm             int32
 	used, important        uint32
 }
-type paintStruct struct {
-	dc              uintptr
-	erase           int32
-	region          rect
-	restore, update int32
-	reserved        [32]byte
-}
 
 var (
 	source                                       targetWindow
@@ -136,11 +129,12 @@ var (
 	mainWindow, badge, statusLabel, toggleButton uintptr
 	anchor                                       image.Point
 	captureDPI                                   int
-	rows                                         []image.Rectangle
+	surface                                      layeredBitmap
 	deadline, lastFrame                          time.Time
 	gotFrame                                     bool
-	tileWidth, tileHeight                        int
-	stateText                                    string
+	minimizeOnSpeaker                            bool
+
+	stateText string
 )
 
 func setText(hwnd uintptr, text string) {
@@ -152,7 +146,7 @@ func status(text string) {
 		stateText = text
 	}
 }
-func hideBadge() { rows = nil; user32.NewProc("ShowWindow").Call(badge, 0) }
+func hideBadge() { user32.NewProc("ShowWindow").Call(badge, 0) }
 func stop(text string) {
 	if stream != nil {
 		stream.close()
@@ -172,7 +166,7 @@ func selectCall() {
 	window, _, _ := user32.NewProc("GetAncestor").Call(under, 2)
 	selected := telegramWindow(window)
 	if selected.pid == 0 {
-		stop("ماوس را روی میکروفونِ نفر اول در پنجرهٔ Telegram Desktop ببر و دوباره امتحان کن.")
+		stop("ماوس را روی ردیف نفر اول در پنجرهٔ Telegram Desktop ببر و دوباره امتحان کن.")
 		return
 	}
 	s, err := startCapture(window)
@@ -181,6 +175,7 @@ func selectCall() {
 		return
 	}
 	stream = s
+	minimizeOnSpeaker = true
 	source = selected
 	var bounds, outer rect
 	user32.NewProc("GetWindowRect").Call(window, uintptr(unsafe.Pointer(&outer)))
@@ -238,80 +233,47 @@ func tick() {
 	}
 	gotFrame = true
 	lastFrame = time.Now()
-	rows = speakerRows(pixels, stream.size, anchor, captureDPI)
-	if len(rows) == 0 {
+	frame := callFrame{pixels, stream.size}
+	people := frame.speakers(anchor, captureDPI)
+	if len(people) == 0 {
 		hideBadge()
 		status("فعال است؛ منتظر گوینده…")
 		return
 	}
-	status(fmt.Sprintf("در حال صحبت • %d", len(rows)))
-	showBadge()
+	if !showBadge(frame, people) {
+		stop("ویندوز نتوانست کارت گوینده را نمایش دهد.")
+		return
+	}
+	if minimizeOnSpeaker {
+		user32.NewProc("ShowWindow").Call(mainWindow, 7) // SW_SHOWMINNOACTIVE
+		minimizeOnSpeaker = false
+	}
+	status(fmt.Sprintf("در حال صحبت • %d", len(people)))
 }
-func showBadge() {
+func showBadge(frame callFrame, people []participant) bool {
 	active, _, _ := getForeground.Call()
 	monitor, _, _ := user32.NewProc("MonitorFromWindow").Call(active, 2)
 	info := monitorInfo{}
 	info.size = uint32(unsafe.Sizeof(info))
 	ok, _, _ := user32.NewProc("GetMonitorInfoW").Call(monitor, uintptr(unsafe.Pointer(&info)))
 	if ok == 0 {
-		return
+		return false
 	}
-	tileWidth = min(320*captureDPI/96, int(info.work.right-info.work.left)-32)
-	tileHeight = max(1, tileWidth*rows[0].Dy()/rows[0].Dx())
-	gap := 3 * captureDPI / 96
-	count := min(len(rows), max(1, (int(info.work.bottom-info.work.top)-44)/(tileHeight+gap)))
-	rows = rows[:count]
-	height := count*(tileHeight+gap) - gap
-	setWindowPos.Call(badge, ^uintptr(0), uintptr(int(info.work.right)-tileWidth-16), uintptr(int(info.work.top)+40),
-		uintptr(tileWidth), uintptr(height), 0x0010|0x0040)
-	user32.NewProc("InvalidateRect").Call(badge, 0, 0)
+	dpi, _, _ := user32.NewProc("GetDpiForWindow").Call(active)
+	d := max(96, int(dpi))
+	margin := 16 * d / 96
+	img := badgeImage(frame, people, d, int(info.work.right-info.work.left)-2*margin, int(info.work.bottom-info.work.top)-2*margin)
+	if img == nil {
+		return false
+	}
+	return surface.present(badge, img, point{info.work.right - int32(img.Bounds().Dx()+margin), info.work.top + int32(margin)})
 }
-
-// Present only the selected strip to GDI. This keeps the DIB origin at (0,0)
-// and avoids passing a full-sized window bitmap for every small badge.
-var cardPixels []byte
-
-func paintCard(dc uintptr, row image.Rectangle, top int) {
-	width, height := row.Dx(), row.Dy()
-	n := width * height * 4
-	if cap(cardPixels) < n {
-		cardPixels = make([]byte, n)
-	}
-	cardPixels = cardPixels[:n]
-	for y := 0; y < height; y++ {
-		offset := ((row.Min.Y+y)*stream.size.X + row.Min.X) * 4
-		copy(cardPixels[y*width*4:(y+1)*width*4], stream.pixels[offset:offset+width*4])
-	}
-	bm := bitmapHeader{size: 40, width: int32(width), height: -int32(height), planes: 1, depth: 32}
-	gdi32.NewProc("StretchDIBits").Call(dc, 0, uintptr(top), uintptr(tileWidth), uintptr(tileHeight),
-		0, 0, uintptr(width), uintptr(height), uintptr(unsafe.Pointer(&cardPixels[0])),
-		uintptr(unsafe.Pointer(&bm)), 0, 0xCC0020)
-}
-
 func badgeProc(hwnd, msg, w, l uintptr) uintptr {
-	switch msg {
-	case 0x0084:
-		return ^uintptr(0) // HTTRANSPARENT
-	case 0x0014:
-		return 1
-	case 0x000F:
-		var ps paintStruct
-		dc, _, _ := user32.NewProc("BeginPaint").Call(hwnd, uintptr(unsafe.Pointer(&ps)))
-		defer user32.NewProc("EndPaint").Call(hwnd, uintptr(unsafe.Pointer(&ps)))
-		if stream == nil || len(rows) == 0 {
-			return 0
-		}
-		black, _, _ := gdi32.NewProc("GetStockObject").Call(4)
-		user32.NewProc("FillRect").Call(dc, uintptr(unsafe.Pointer(&ps.region)), black)
-		gdi32.NewProc("SetStretchBltMode").Call(dc, 4)
-		gap := 3 * captureDPI / 96
-		for i, r := range rows {
-			paintCard(dc, r, i*(tileHeight+gap))
-		}
-		return 0
-	}
-	result, _, _ := defWindowProc.Call(hwnd, msg, w, l)
-	return result
+	if msg == 0x0084 {
+		return ^uintptr(0)
+	} // HTTRANSPARENT
+	r, _, _ := defWindowProc.Call(hwnd, msg, w, l)
+	return r
 }
 func windowProc(hwnd, msg, w, l uintptr) uintptr {
 	switch msg {
@@ -333,7 +295,7 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 				stop("نمایش متوقف شد.")
 			} else {
 				deadline = time.Now().Add(4 * time.Second)
-				status("حالا ماوس را روی آیکون میکروفونِ اولین نفر نگه دار.")
+				status("حالا ماوس را روی اسم اولین نفر در فهرست تماس نگه دار.")
 			}
 		}
 		return 0
@@ -344,6 +306,7 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 			stream.close()
 			stream = nil
 		}
+		surface.close()
 		user32.NewProc("DestroyWindow").Call(badge)
 		user32.NewProc("PostQuitMessage").Call(0)
 		return 0
@@ -383,9 +346,9 @@ func main() {
 		fail()
 		return
 	}
-	user32.NewProc("SetLayeredWindowAttributes").Call(badge, 0, 255, 2)
+
 	ok, _, _ := user32.NewProc("RegisterHotKey").Call(mainWindow, hotkeyID, 0x4003, 'T')
-	addControl(mainWindow, instance, "STATIC", "ماوس را روی آیکون میکروفونِ اولین نفر در فهرست تماس گروهی ببر.", 2, 12, 16, 490, 28, 0)
+	addControl(mainWindow, instance, "STATIC", "ماوس را روی اسم اولین نفر در فهرست تماس گروهی ببر.", 2, 12, 16, 490, 28, 0)
 	hint := "همان‌جا Ctrl + Alt + T را بزن. برای توقف دوباره همین کلیدها را بزن."
 	if ok == 0 {
 		hint = "میان‌بر در دسترس نیست. از دکمهٔ انتخاب تماس استفاده کن."
