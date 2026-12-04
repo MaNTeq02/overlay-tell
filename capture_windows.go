@@ -194,6 +194,18 @@ func (c *capture) next() ([]byte, error) {
 	if frame == nil {
 		return nil, nil
 	}
+	// The pool has two buffers. Prefer the newer frame after UI work or
+	// scheduler stalls, without waiting for another frame to arrive.
+	var newer *com
+	hr = c.pool.call(7, uintptr(unsafe.Pointer(&newer)))
+	if err := checked("TryGetNextFrame", hr); err != nil {
+		closeObject(frame)
+		return nil, err
+	}
+	if newer != nil {
+		closeObject(frame)
+		frame = newer
+	}
 	defer closeObject(frame)
 	var size size32
 	if err := checked("Frame size", frame.call(8, uintptr(unsafe.Pointer(&size)))); err != nil {

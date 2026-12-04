@@ -134,8 +134,16 @@ var (
 	gotFrame                                     bool
 	minimizeOnSpeaker                            bool
 
-	stateText string
+	stateText                      string
+	detector                       voiceDetector
+	recent                         []seenSpeaker
+	displayed                      []participant
+	nextOpen                       time.Time
+	referenceSize, referenceAnchor image.Point
+	referenceDPI                   int
 )
+
+var lastFound []participant
 
 func setText(hwnd uintptr, text string) {
 	setWindowText.Call(hwnd, uintptr(unsafe.Pointer(utf16(text))))
@@ -147,13 +155,25 @@ func status(text string) {
 	}
 }
 func hideBadge() { user32.NewProc("ShowWindow").Call(badge, 0) }
-func stop(text string) {
+func resetFrames() {
 	if stream != nil {
 		stream.close()
 		stream = nil
 	}
-	deadline = time.Time{}
+	recent = nil
+	displayed = nil
+	lastFound = nil
+	detector = voiceDetector{}
+	gotFrame = false
 	hideBadge()
+}
+func stop(text string) {
+	resetFrames()
+	background.leave(false)
+	source = targetWindow{}
+	deadline = time.Time{}
+	user32.NewProc("EnableWindow").Call(backgroundButton, 0)
+	user32.NewProc("SetTimer").Call(mainWindow, 1, 160, 0)
 	setText(toggleButton, "انتخاب تماس با ماوس (۴ ثانیه)")
 	status(text)
 }
@@ -193,48 +213,105 @@ func selectCall() {
 	anchor = image.Pt(int(pos.x-bounds.left)*s.size.X/int(w), int(pos.y-bounds.top)*s.size.Y/int(h))
 	dpi, _, _ := user32.NewProc("GetDpiForWindow").Call(window)
 	captureDPI = max(96, int(dpi))
+	referenceSize, referenceAnchor, referenceDPI = s.size, anchor, captureDPI
+	nextOpen = time.Time{}
+	user32.NewProc("EnableWindow").Call(backgroundButton, 1)
+	user32.NewProc("SetTimer").Call(mainWindow, 1, 25, 0)
 	lastFrame = time.Now()
 	gotFrame = false
 	setText(toggleButton, "توقف نمایش گوینده")
 	status("در حال دریافت تصویر تماس…")
 }
 func tick() {
-	if !deadline.IsZero() && time.Now().After(deadline) {
+	now := time.Now()
+	if !saveAfter.IsZero() && now.After(saveAfter) {
+		saveSettings()
+	}
+	if !deadline.IsZero() && now.After(deadline) {
 		selectCall()
 	}
-	if stream == nil {
+	if source.handle == 0 {
 		return
 	}
-	if identity(source.handle) != source {
+	if !sourceValid() {
 		stop("پنجرهٔ تماس بسته شد.")
 		return
 	}
 	iconic, _, _ := user32.NewProc("IsIconic").Call(source.handle)
 	visible, _, _ := user32.NewProc("IsWindowVisible").Call(source.handle)
-	if iconic != 0 || visible == 0 {
-		hideBadge()
-		gotFrame = false
-		status("برای ادامه، پنجرهٔ تماس را از حالت کوچک‌شده خارج کن.")
-		lastFrame = time.Now()
+	if iconic != 0 {
+		if !background.active || now.After(background.retryAfter) {
+			resetFrames()
+			background.enter(true)
+			nextOpen = now.Add(160 * time.Millisecond)
+			status("در حال انتقال تماس به پس‌زمینه…")
+		}
 		return
+	}
+	if visible == 0 {
+		if stream != nil {
+			resetFrames()
+		}
+		status("منتظر باز شدن دوبارهٔ پنجرهٔ تماس…")
+		return
+	}
+	background.checkForeground(now)
+	if stream == nil {
+		if now.Before(nextOpen) {
+			return
+		}
+		s, err := startCapture(source.handle)
+		if err != nil {
+			nextOpen = now.Add(time.Second)
+			status("در انتظار تصویر تماس • " + err.Error())
+			return
+		}
+		stream = s
+		dpi, _, _ := user32.NewProc("GetDpiForWindow").Call(source.handle)
+		captureDPI = max(96, int(dpi))
+		anchor = image.Pt(min(s.size.X-1, referenceAnchor.X*s.size.X/referenceSize.X),
+			min(s.size.Y-1, referenceAnchor.Y*captureDPI/referenceDPI))
+		lastFrame = now
 	}
 	pixels, err := stream.next()
 	if err != nil {
-		stop(err.Error())
+		resetFrames()
+		nextOpen = now.Add(200 * time.Millisecond)
+		status("در حال اتصال دوباره به تصویر تماس • " + err.Error())
 		return
 	}
 	if pixels == nil {
+		// A quiet Telegram window may never emit another frame after the
+		// transition to silence. Complete outstanding release timers anyway.
+		if len(recent) > len(lastFound) && len(stream.pixels) > 0 {
+			before := len(displayed)
+			recent, displayed = updateSpeakers(callFrame{stream.pixels, stream.size}, recent, lastFound, now)
+			if len(displayed) != before {
+				if len(displayed) == 0 {
+					hideBadge()
+					status("فعال است؛ منتظر گوینده…")
+				} else {
+					redrawLast()
+					status(fmt.Sprintf("در حال صحبت • %d", len(displayed)))
+				}
+			}
+		}
 		// WGC can coalesce identical frames. A static speaking row stays
 		// visible until Telegram changes its status or the window disappears.
-		if !gotFrame && time.Since(lastFrame) > 2*time.Second {
-			status("تصویری از تلگرام نرسید. پنجرهٔ تماس را باز کن و دوباره انتخاب کن.")
+		if now.Sub(lastFrame) > 4*time.Second && (!gotFrame || background.active) {
+			resetFrames()
+			nextOpen = now.Add(100 * time.Millisecond)
+			status("در حال تازه‌سازی تصویر تماس…")
 		}
 		return
 	}
 	gotFrame = true
 	lastFrame = time.Now()
 	frame := callFrame{pixels, stream.size}
-	people := frame.speakers(anchor, captureDPI)
+	people := detector.detect(frame, anchor, captureDPI, now)
+	lastFound = people
+	recent, displayed = updateSpeakers(frame, recent, people, now)
+	people = displayed
 	if len(people) == 0 {
 		hideBadge()
 		status("فعال است؛ منتظر گوینده…")
@@ -250,6 +327,11 @@ func tick() {
 	}
 	status(fmt.Sprintf("در حال صحبت • %d", len(people)))
 }
+func redrawLast() {
+	if stream != nil && len(displayed) > 0 {
+		showBadge(callFrame{stream.pixels, stream.size}, displayed)
+	}
+}
 func showBadge(frame callFrame, people []participant) bool {
 	active, _, _ := getForeground.Call()
 	monitor, _, _ := user32.NewProc("MonitorFromWindow").Call(active, 2)
@@ -262,11 +344,12 @@ func showBadge(frame callFrame, people []participant) bool {
 	dpi, _, _ := user32.NewProc("GetDpiForWindow").Call(active)
 	d := max(96, int(dpi))
 	margin := 16 * d / 96
-	img := badgeImage(frame, people, d, int(info.work.right-info.work.left)-2*margin, int(info.work.bottom-info.work.top)-2*margin)
+	img := badgeImage(frame, people, d*prefs.Percent/100, int(info.work.right-info.work.left)-2*margin, int(info.work.bottom-info.work.top)-2*margin, prefs.Left)
 	if img == nil {
 		return false
 	}
-	return surface.present(badge, img, point{info.work.right - int32(img.Bounds().Dx()+margin), info.work.top + int32(margin)})
+	pos := prefs.origin(image.Rect(int(info.work.left), int(info.work.top), int(info.work.right), int(info.work.bottom)), img.Bounds().Dx(), margin)
+	return surface.present(badge, img, point{int32(pos.X), int32(pos.Y)})
 }
 func badgeProc(hwnd, msg, w, l uintptr) uintptr {
 	if msg == 0x0084 {
@@ -282,16 +365,37 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		return 0
 	case wmHotkey:
 		if w == hotkeyID {
-			if stream != nil {
+			if source.handle != 0 {
 				stop("نمایش متوقف شد.")
 			} else {
 				selectCall()
 			}
 		}
 		return 0
+	case 0x0114: // WM_HSCROLL from the size trackbar
+		if l == sizeSlider {
+			changedSettings()
+		}
+		return 0
 	case wmCommand:
+		switch w & 0xffff {
+		case sideID:
+			if w>>16 == 1 {
+				changedSettings()
+			}
+			return 0
+		case backgroundID:
+			if sourceValid() {
+				if background.active {
+					background.leave(true)
+				} else {
+					background.enter(false)
+				}
+			}
+			return 0
+		}
 		if w&0xffff == buttonID {
-			if stream != nil {
+			if source.handle != 0 {
 				stop("نمایش متوقف شد.")
 			} else {
 				deadline = time.Now().Add(4 * time.Second)
@@ -300,6 +404,8 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		}
 		return 0
 	case wmDestroy:
+		saveSettings()
+		background.leave(false)
 		user32.NewProc("KillTimer").Call(hwnd, 1)
 		user32.NewProc("UnregisterHotKey").Call(hwnd, hotkeyID)
 		if stream != nil {
@@ -338,7 +444,7 @@ func main() {
 		}
 	}
 	mainWindow, _, _ = createWindow.Call(0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerControl"))), uintptr(unsafe.Pointer(utf16("Telegram Speaker Overlay"))),
-		0x00CA0000, 0x80000000, 0x80000000, 540, 236, 0, 0, instance, 0)
+		0x00CA0000, 0x80000000, 0x80000000, 540, 348, 0, 0, instance, 0)
 	// WS_EX_LAYERED | TRANSPARENT | NOACTIVATE | TOOLWINDOW: mouse and
 	// keyboard input continue to go to the app underneath the speaker badges.
 	badge, _, _ = createWindow.Call(0x080800A0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerBadge"))), 0, 0x80000000, 0, 0, 1, 1, 0, 0, instance, 0)
@@ -355,8 +461,11 @@ func main() {
 	}
 	addControl(mainWindow, instance, "STATIC", hint, 2, 12, 46, 490, 28, 0)
 	toggleButton = addControl(mainWindow, instance, "BUTTON", "انتخاب تماس با ماوس (۴ ثانیه)", 0x10000, 235, 83, 268, 34, buttonID)
-	statusLabel = addControl(mainWindow, instance, "STATIC", "آمادهٔ انتخاب تماس", 2, 12, 137, 490, 46, 0)
-	user32.NewProc("SetTimer").Call(mainWindow, 1, 120, 0)
+	backgroundButton = addControl(mainWindow, instance, "BUTTON", "تماس در پس‌زمینه", 0x10000, 25, 83, 194, 34, backgroundID)
+	user32.NewProc("EnableWindow").Call(backgroundButton, 0)
+	addSettings(mainWindow, instance)
+	statusLabel = addControl(mainWindow, instance, "STATIC", "آمادهٔ انتخاب تماس", 2, 12, 218, 490, 48, 0)
+	user32.NewProc("SetTimer").Call(mainWindow, 1, 160, 0)
 	user32.NewProc("ShowWindow").Call(mainWindow, 1)
 	var msg message
 	for {

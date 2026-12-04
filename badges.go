@@ -8,7 +8,7 @@ import (
 
 // badgeImage is also used in pixel tests. Its canvas is transparent and each
 // nameplate is sized to its own glyphs. All output uses premultiplied RGBA.
-func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int) *image.RGBA {
+func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int, leftEdge bool) *image.RGBA {
 	if len(people) == 0 || maxWidth < 64 || maxHeight < 32 {
 		return nil
 	}
@@ -33,11 +33,14 @@ func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int)
 	for i, p := range people {
 		l := sizes[i]
 		top, left := i*(height+gap), width-l.width
-		cx, cy := float64(width)-float64(height)/2, float64(top)+float64(height)/2
+		if leftEdge {
+			left = 0
+		}
+		cx, cy := float64(left+l.width)-float64(height)/2, float64(top)+float64(height)/2
 		photoRadius := float64(dp(16))
 		plate := color.NRGBA{18, 30, 44, 239}
 		for y := top; y < top+height; y++ {
-			for x := left; x < width; x++ {
+			for x := left; x < left+l.width; x++ {
 				px, py := float64(x)+0.5, float64(y)+0.5
 				// A short rounded label meets an independently outlined photo.
 				rad := float64(dp(8))

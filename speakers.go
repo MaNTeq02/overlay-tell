@@ -43,6 +43,10 @@ func (f callFrame) participantAt(mic image.Rectangle) (participant, bool) {
 	cy := (mic.Min.Y + mic.Max.Y) / 2
 	cx := (mic.Min.X + mic.Max.X) / 2
 	unit := float64(mic.Dy()) / 18
+	return f.readParticipant(cx, cy, unit, true)
+}
+
+func (f callFrame) readParticipant(cx, cy int, unit float64, requireStatus bool) (participant, bool) {
 	s := func(n int) int { return int(math.Round(float64(n) * unit)) }
 	leftAvatar := cx > f.size.X/2
 	ax := f.size.X - 1 - cx
@@ -72,12 +76,12 @@ func (f callFrame) participantAt(mic image.Rectangle) (participant, bool) {
 	n := 0
 	for y := cy + 1; y < min(f.size.Y, cy+s(22)) && n < s(8); y++ {
 		for x := line.Min.X; x < line.Max.X; x++ {
-			if green(f.at(x, y)) {
+			if emergingGreen(f.at(x, y)) {
 				n++
 			}
 		}
 	}
-	if n < s(8) {
+	if requireStatus && n < max(4, s(8)) {
 		return participant{}, false
 	}
 	counts := map[color.NRGBA]int{}

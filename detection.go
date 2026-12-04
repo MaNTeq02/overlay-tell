@@ -1,0 +1,162 @@
+package main
+
+import (
+	"image"
+	"image/color"
+	"math"
+	"time"
+)
+
+func emergingGreen(c color.NRGBA) bool {
+	return c.G >= 82 && int(c.G)-int(c.R) >= 11 && int(c.G)-int(c.B) >= 6
+}
+
+type micColumn struct {
+	x    int
+	unit float64
+}
+type voiceDetector struct {
+	column        micColumn
+	lastDiscovery time.Time
+}
+
+// Once calibrated, read the mic column by contrast against the background on
+// each scanline. This retains the full silhouette during Telegram's animated
+// gray-to-green transition, when its green pixels can be disconnected.
+func (f callFrame) columnSpeakers(col micColumn, start int, learned bool) []participant {
+	s := func(n int) int { return max(1, int(math.Round(float64(n)*col.unit))) }
+	cx := col.x
+	if cx-s(14) < 0 || cx+s(14) >= f.size.X {
+		return nil
+	}
+	var result []participant
+	top, last := -1, 0
+	lowX, highX := f.size.X, 0
+	ink, tint, strong := 0, 0, 0
+	finish := func() {
+		h, w := last-top+1, highX-lowX+1
+		if h < s(12) || h > s(24) || w < s(7) || w > s(21) || ink*10 > h*w*8 {
+			return
+		}
+		if abs(lowX+highX-2*cx) > s(9) {
+			return
+		}
+		// In a known column a distinctly green mic is enough while the text
+		// changes. Otherwise require separate green ink in the status line.
+		requiresStatus := !learned || strong < max(s(6), ink/4)
+		// Exclude red/slashed mute icons when searching via status alone.
+		if tint == 0 && w > h {
+			return
+		}
+		p, ok := f.readParticipant((lowX+highX)/2, (top+last)/2, col.unit, requiresStatus)
+		if !ok {
+			return
+		}
+		// Under the compact layout the name begins about 11 units from the
+		// portrait. This guards against an avatar at the opposite edge.
+		gap := p.name.Min.X - p.avatar.Max.X
+		if cx < f.size.X/2 {
+			gap = p.avatar.Min.X - p.name.Max.X
+		}
+		if gap < 0 || gap > s(33) {
+			return
+		}
+		result = append(result, p)
+	}
+	for y := max(0, start); y < f.size.Y; y++ {
+		bg := f.at(cx+s(14), y)
+		opposite := f.at(cx-s(14), y)
+		found := false
+		for x := cx - s(10); x <= cx+s(10); x++ {
+			c := f.at(x, y)
+			if distance(c, bg) < 27 || distance(c, opposite) < 27 || int(c.R)-int(c.G) > 26 {
+				continue
+			}
+			found = true
+			ink++
+			lowX = min(lowX, x)
+			highX = max(highX, x)
+			if emergingGreen(c) {
+				tint++
+			}
+			if green(c) {
+				strong++
+			}
+		}
+		if found {
+			if top < 0 {
+				top = y
+			}
+			last = y
+		} else if top >= 0 && y-last > s(2) {
+			finish()
+			top = -1
+			lowX = f.size.X
+			highX = 0
+			ink = 0
+			tint = 0
+			strong = 0
+		}
+	}
+	if top >= 0 {
+		finish()
+	}
+	return result
+}
+func (v *voiceDetector) detect(f callFrame, anchor image.Point, dpi int, now time.Time) []participant {
+	start := max(0, anchor.Y-35*dpi/96)
+	var fast []participant
+	if v.column.unit > 0 {
+		fast = f.columnSpeakers(v.column, start, true)
+	}
+	fullSearch := now.Sub(v.lastDiscovery) >= 300*time.Millisecond
+	if !fullSearch && v.column.unit > 0 {
+		return fast
+	}
+	// Periodically rediscover geometry, including other simultaneous speakers,
+	// even if the calibrated column is already reporting one person.
+	var rows []participant
+	if fullSearch {
+		rows = f.speakers(anchor, dpi)
+		v.lastDiscovery = now
+	}
+	if len(rows) > 0 {
+		p := rows[0]
+		ax := (p.avatar.Min.X + p.avatar.Max.X) / 2
+		offset := int(math.Round(4 * p.unit))
+		if ax > f.size.X/2 {
+			offset = -offset
+		}
+		v.column = micColumn{f.size.X - 1 - ax + offset, p.unit}
+		// Include overlapping speakers whose mic is still animating.
+		other := f.columnSpeakers(v.column, start, true)
+		for _, q := range other {
+			missing := true
+			for _, p := range rows {
+				if abs(p.centerY-q.centerY) < int(12*p.unit) {
+					missing = false
+					break
+				}
+			}
+			if missing {
+				rows = append(rows, q)
+			}
+		}
+		return rows
+	}
+	if len(fast) > 0 {
+		return fast
+	}
+	// Bootstrap from the green status even if the first speaker's microphone
+	// is still neutral. Keep strict shape discovery available for other zooms.
+	unit := float64(dpi) / 96
+	inset := int(math.Round(44 * unit))
+	for _, x := range []int{f.size.X - inset, inset} {
+		col := micColumn{x, unit}
+		if candidates := f.columnSpeakers(col, start, false); len(candidates) > 0 {
+			v.column = col
+			return candidates
+		}
+	}
+	return nil
+}

@@ -1,0 +1,15 @@
+name: Windows overlay verification
+on: push
+permissions:
+  contents: read
+jobs:
+  native-tests:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - run: go test -count=1 -v ./...

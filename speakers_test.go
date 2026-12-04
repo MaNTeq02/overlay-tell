@@ -117,7 +117,7 @@ func TestSpeakingChanges(t *testing.T) {
 func TestTransparentNameplates(t *testing.T) {
 	f := callFixture(1, 3, false)
 	ps := f.speakers(image.Pt(82, 83), 96)
-	img := badgeImage(f, ps, 96, 400, 200)
+	img := badgeImage(f, ps, 96, 400, 200, false)
 	if img == nil || img.Bounds().Dy() != 89 {
 		t.Fatal("two rows did not render")
 	}
@@ -145,10 +145,10 @@ func TestTransparentNameplates(t *testing.T) {
 	if white < 12 {
 		t.Fatal("speaker name not visible")
 	}
-	if badgeImage(f, nil, 96, 400, 200) != nil {
+	if badgeImage(f, nil, 96, 400, 200, false) != nil {
 		t.Fatal("unexpected output while silent")
 	}
-	small := badgeImage(f, ps, 96, 100, 50)
+	small := badgeImage(f, ps, 96, 100, 50, false)
 	if small == nil || small.Bounds().Dx() > 100 || small.Bounds().Dy() > 50 {
 		t.Fatal("monitor clamp")
 	}
