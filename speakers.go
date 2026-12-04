@@ -24,6 +24,7 @@ type participant struct {
 	background   color.NRGBA
 	centerY      int
 	unit         float64 // Telegram UI scale inferred from the painted mic
+	idle         bool
 }
 
 func distance(a, b color.NRGBA) int {
@@ -84,14 +85,20 @@ func (f callFrame) readParticipant(cx, cy int, unit float64, requireStatus bool)
 	if requireStatus && n < max(4, s(8)) {
 		return participant{}, false
 	}
-	counts := map[color.NRGBA]int{}
+	// The solid row background occupies a majority of the name band.
+	// Select it in one pass without allocating a histogram per member.
+	balance := 0
 	var bg color.NRGBA
 	for y := line.Min.Y; y < line.Max.Y; y += 2 {
 		for x := line.Min.X; x < line.Max.X; x += 3 {
 			c := f.at(x, y)
-			counts[c]++
-			if counts[c] > counts[bg] {
+			if balance == 0 {
 				bg = c
+			}
+			if c == bg {
+				balance++
+			} else {
+				balance--
 			}
 		}
 	}
@@ -106,7 +113,7 @@ func (f callFrame) readParticipant(cx, cy int, unit float64, requireStatus bool)
 	if ink.Empty() {
 		return participant{}, false
 	}
-	return participant{avatar, ink.Inset(-1).Intersect(line), bg, cy, unit}, true
+	return participant{avatar: avatar, name: ink.Inset(-1).Intersect(line), background: bg, centerY: cy, unit: unit, idle: n < max(4, s(8))}, true
 }
 
 // Find individual green components at either edge of the member list. A mic

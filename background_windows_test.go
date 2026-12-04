@@ -81,6 +81,12 @@ func TestNativeCaptureAfterMinimize(t *testing.T) {
 	}()
 	setFrame := func(mask int) {
 		f := callFixture(1, mask, false)
+		chat, bottom := chatFixture(false)
+		offset := 180 * f.size.X * 4
+		copy(f.pixels[offset:], chat.pixels[offset:])
+		if mask == 2 {
+			paintedMessage(f, bottom, true)
+		}
 		var data unsafe.Pointer
 		hdr := bitmapHeader{size: 40, width: 380, height: -520, planes: 1, depth: 32}
 		bm, _, err := gdi32.NewProc("CreateDIBSection").Call(0, uintptr(unsafe.Pointer(&hdr)), 0, uintptr(unsafe.Pointer(&data)), 0, 0)
@@ -98,6 +104,24 @@ func TestNativeCaptureAfterMinimize(t *testing.T) {
 		t.Skipf("WGC unavailable on this desktop: %v", err)
 	}
 	stream = s
+	if !s.subscribed {
+		t.Fatal("FrameArrived subscription failed")
+	}
+	// The production window handles this message immediately; intercept it
+	// here because the simulated controller uses the system STATIC class.
+	var m message
+	eventDeadline := time.Now().Add(5 * time.Second)
+	for {
+		ok, _, _ := user32.NewProc("PeekMessageW").Call(uintptr(unsafe.Pointer(&m)), mainWindow, wmFrameReady, wmFrameReady, 1)
+		if ok != 0 {
+			break
+		}
+		if time.Now().After(eventDeadline) {
+			t.Fatal("no FrameArrived notification delivered")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	frameQueued.Store(false)
 	source = identity(h)
 	anchor = image.Pt(82, 83)
 	referenceAnchor = anchor
@@ -106,7 +130,7 @@ func TestNativeCaptureAfterMinimize(t *testing.T) {
 	captureDPI = 96
 	prefs = preferences{Percent: 100}
 	lastFrame = time.Now()
-	spinDesktop(t, func() bool { tick(); return len(displayed) == 1 && displayed[0].centerY < 100 })
+	spinDesktop(t, func() bool { tick(); return len(displayed) == 2 && !displayed[0].idle && displayed[1].idle })
 	testWindow(t, 0x90000000, 0, 410, 550) // another app covers the selected call
 	user32.NewProc("ShowWindow").Call(mainWindow, 6)
 	user32.NewProc("ShowWindow").Call(h, 6)
@@ -116,5 +140,8 @@ func TestNativeCaptureAfterMinimize(t *testing.T) {
 	}
 	spinDesktop(t, func() bool { tick(); return stream != nil && gotFrame })
 	setFrame(2)
-	spinDesktop(t, func() bool { tick(); return len(displayed) == 1 && displayed[0].centerY > 110 })
+	spinDesktop(t, func() bool {
+		tick()
+		return len(displayed) == 2 && displayed[0].idle && !displayed[1].idle && len(messages) == 1
+	})
 }

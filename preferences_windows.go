@@ -51,7 +51,7 @@ func addSettings(hwnd, instance uintptr) {
 	sendControl(sizeSlider, 0x417, 0, 5)
 	sendControl(sizeSlider, 0x405, 1, uintptr(prefs.Percent))
 	setText(sizeText, fmt.Sprintf("اندازه  %d%%", prefs.Percent))
-	settingsWarning = addControl(hwnd, instance, "STATIC", "", 2, 12, 270, 490, 24, 0)
+	settingsWarning = addControl(hwnd, instance, "STATIC", "", 2, 12, 303, 490, 24, 0)
 }
 func changedSettings() {
 	prefs.Left = sendControl(positionBox, 0x147, 0, 0) == 1

@@ -1,0 +1,136 @@
+package main
+
+import (
+	"image"
+	"image/color"
+	"testing"
+	"time"
+)
+
+func fillFrame(f callFrame, r image.Rectangle, c color.NRGBA) {
+	r = r.Intersect(image.Rectangle{Max: f.size})
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			i := (y*f.size.X + x) * 4
+			f.pixels[i], f.pixels[i+1], f.pixels[i+2] = c.B, c.G, c.R
+		}
+	}
+}
+func circle(f callFrame, x, y, r int, c color.NRGBA) {
+	for dy := -r; dy <= r; dy++ {
+		for dx := -r; dx <= r; dx++ {
+			if dx*dx+dy*dy <= r*r {
+				fillFrame(f, image.Rect(x+dx, y+dy, x+dx+1, y+dy+1), c)
+			}
+		}
+	}
+}
+func TestLiveRoster(t *testing.T) {
+	for _, rtl := range []bool{false, true} {
+		var d voiceDetector
+		now := time.Now()
+		var recent []seenSpeaker
+		for _, step := range []struct{ count, mask int }{{1, 0}, {2, 0}, {2, 1}, {2, 3}, {2, 2}, {1, 0}} {
+			f := callFixture(1, step.mask, rtl)
+			if step.count == 1 {
+				fillFrame(f, image.Rect(0, 109, 380, 162), color.NRGBA{44, 50, 59, 255})
+			}
+			rows := d.members(f, image.Pt(82, 83), 96, now)
+			recent = rosterActivity(f, recent, rows, now)
+			if len(rows) != step.count {
+				t.Fatalf("expected %d, got %v", step.count, rows)
+			}
+			for i, p := range rows {
+				if p.idle != (step.mask&(1<<i) == 0) {
+					t.Fatalf("mask %d: participant %d wrong colour", step.mask, i)
+				}
+			}
+			now = now.Add(150 * time.Millisecond)
+		}
+	}
+}
+func chatFixture(open bool) (callFrame, int) {
+	f := callFixture(1, 0, false)
+	cy := 440
+	bg := color.NRGBA{25, 32, 38, 255}
+	fillFrame(f, image.Rect(0, 180, 380, 520), bg)
+	if open {
+		cy -= 42
+	}
+	circle(f, 340, cy, 22, color.NRGBA{132, 60, 67, 255})
+	circle(f, 265, cy, 22, color.NRGBA{31, 100, 150, 255})
+	if open {
+		for i := 0; i < 5; i++ {
+			circle(f, 120+i*29, cy+4, 8, color.NRGBA{250, 160, 20, 255})
+		}
+		fillFrame(f, image.Rect(17, 456, 364, 498), color.NRGBA{44, 50, 59, 255})
+		fillFrame(f, image.Rect(225, 474, 258, 481), color.NRGBA{238, 238, 238, 255})
+	}
+	return f, cy - 22 - 30
+}
+func paintedMessage(f callFrame, bottom int, emoji bool) image.Rectangle {
+	r := image.Rect(133, bottom-24, 247, bottom)
+	circle(f, 145, r.Min.Y+12, 9, color.NRGBA{112, 131, 152, 255})
+	for x := 159; x < 207; x += 3 {
+		fillFrame(f, image.Rect(x, r.Min.Y+7, x+2, r.Min.Y+16), color.NRGBA{238, 238, 238, 255})
+	}
+	if emoji {
+		circle(f, 232, r.Min.Y+12, 7, color.NRGBA{253, 185, 30, 255})
+	} else {
+		fillFrame(f, image.Rect(214, r.Min.Y+9, 239, r.Min.Y+16), color.NRGBA{225, 225, 225, 255})
+	}
+	return r
+}
+func TestEmojiAndCallMessages(t *testing.T) {
+	for _, open := range []bool{false, true} {
+		f, bottom := chatFixture(open)
+		c, ok := f.controls(1)
+		if !ok {
+			t.Fatal("toolbar missing", open)
+		}
+		var d voiceDetector
+		rows := d.members(f, image.Pt(84, 84), 96, time.Now())
+		if chat := f.messageBubbles(c, rows); len(chat) != 0 {
+			t.Fatal("draft or controls leaked", chat)
+		}
+		first := paintedMessage(f, bottom-32, false)
+		last := paintedMessage(f, bottom, true)
+		chat := f.messageBubbles(c, rows)
+		if len(chat) != 2 || !image.Pt(170, first.Min.Y+9).In(chat[0]) || !image.Pt(232, last.Min.Y+12).In(chat[1]) {
+			t.Fatal("missing sender or emoji", open, chat)
+		}
+		img := callOverlayImage(f, rows, chat, 96, 450, 700, false, 1)
+		colored := 0
+		for y := 89; y < img.Bounds().Dy(); y++ {
+			for x := 0; x < img.Bounds().Dx(); x++ {
+				c := img.RGBAAt(x, y)
+				if c.R == 253 && c.G == 185 && c.B == 30 {
+					colored++
+				}
+			}
+		}
+		if colored < 20 {
+			t.Fatal("lost emoji colour or clipped message", colored)
+		}
+	}
+}
+
+func TestEmojiPickerTarget(t *testing.T) {
+	f, _ := chatFixture(false)
+	controls, ok := f.controls(1)
+	if !ok {
+		t.Fatal("missing call controls")
+	}
+	white := color.NRGBA{255, 255, 255, 255}
+	bg := f.at(265, 440)
+	circle(f, 265, 440, 9, white)
+	fillFrame(f, image.Rect(261, 438, 270, 439), bg)
+	if _, ok := f.messageButton(controls); ok {
+		t.Fatal("clicked an icon with a single gap")
+	}
+	fillFrame(f, image.Rect(261, 441, 268, 442), bg)
+	p, ok := f.messageButton(controls)
+	if !ok || !image.Pt(p.X, p.Y).In(image.Rect(259, 437, 271, 444)) {
+		t.Fatal("missed Message", p)
+	}
+}

@@ -3,6 +3,7 @@ package main
 // Windows Graphics Capture supplies frames for a selected HWND even while
 // another app covers it. The capture objects live on the UI's locked OS thread.
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"strings"
@@ -82,12 +83,19 @@ func closeObject(obj *com) {
 }
 
 type capture struct {
+	arrivalToken                                                 int64
+	subscribed                                                   bool
 	device, context, surfaceDevice, item, pool, session, staging *com
 	size                                                         image.Point
 	pixels                                                       []byte
 }
 
 func (c *capture) close() {
+	if c.subscribed {
+		frameWindow.Store(0)
+		c.pool.call(9, uintptr(c.arrivalToken))
+		frameQueued.Store(false)
+	}
 	closeObject(c.session)
 	closeObject(c.pool)
 	c.staging.release()
@@ -174,6 +182,7 @@ func (c *capture) init(hwnd uintptr) error {
 		options.call(7, 0)
 		options.release()
 	}
+	c.subscribe()
 	return checked("StartCapture", c.session.call(6))
 }
 
@@ -230,7 +239,8 @@ func (c *capture) next() ([]byte, error) {
 		return nil, err
 	}
 	defer texture.release()
-	if c.staging == nil {
+	first := c.staging == nil
+	if first {
 		var desc textureDescription
 		texture.call(10, uintptr(unsafe.Pointer(&desc)))
 		if desc.width != uint32(size.w) || desc.height != uint32(size.h) || desc.format != 87 {
@@ -254,9 +264,18 @@ func (c *capture) next() ([]byte, error) {
 	}
 	defer c.context.call(15, uintptr(unsafe.Pointer(c.staging)), 0)
 	width := c.size.X * 4
+	changed := first
 	for y := 0; y < c.size.Y; y++ {
 		row := unsafe.Slice((*byte)(unsafe.Add(mapped.data, y*int(mapped.rowPitch))), width)
-		copy(c.pixels[y*width:(y+1)*width], row)
+		dest := c.pixels[y*width : (y+1)*width]
+		if !first && bytes.Equal(dest, row) {
+			continue
+		}
+		copy(dest, row)
+		changed = true
+	}
+	if !changed {
+		return nil, nil
 	}
 	return c.pixels, nil
 }

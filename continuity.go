@@ -1,8 +1,6 @@
 package main
 
 import (
-	"math/bits"
-	"sort"
 	"time"
 )
 
@@ -26,32 +24,4 @@ func nameInk(f callFrame, p participant) uint64 {
 		}
 	}
 	return sig
-}
-
-func updateSpeakers(f callFrame, previous []seenSpeaker, found []participant, now time.Time) ([]seenSpeaker, []participant) {
-	next := make([]seenSpeaker, 0, len(found)+len(previous))
-	for _, p := range found {
-		next = append(next, seenSpeaker{p, nameInk(f, p), now})
-	}
-	for _, s := range previous {
-		if now.Sub(s.at) >= 145*time.Millisecond {
-			continue
-		}
-		sameRow := false
-		for _, p := range found {
-			if abs(s.row.centerY-p.centerY) <= int(20*p.unit) {
-				sameRow = true
-				break
-			}
-		}
-		if !sameRow && s.ink != 0 && bits.OnesCount64(s.ink^nameInk(f, s.row)) <= 3 {
-			next = append(next, s)
-		}
-	}
-	sort.SliceStable(next, func(i, j int) bool { return next[i].row.centerY < next[j].row.centerY })
-	rows := make([]participant, len(next))
-	for i, s := range next {
-		rows[i] = s.row
-	}
-	return next, rows
 }

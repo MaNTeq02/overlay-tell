@@ -2,6 +2,7 @@ package main
 
 import (
 	"image"
+	"image/color"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,31 +59,26 @@ func TestTransitionalSpeakingSignals(t *testing.T) {
 func TestReleaseAndRowReplacement(t *testing.T) {
 	f := callFixture(1, 1, false)
 	now := time.Unix(100, 0)
-	rows := f.speakers(image.Pt(80, 83), 96)
-	seen, out := updateSpeakers(f, nil, rows, now)
-	if len(out) != 1 {
-		t.Fatal(out)
+	var d voiceDetector
+	anchor := image.Pt(80, 83)
+	rows := d.members(f, anchor, 96, now)
+	seen := rosterActivity(f, nil, rows, now)
+	if len(seen) != 1 || len(rows) != 2 {
+		t.Fatal(rows)
 	}
 	quiet := callFixture(1, 0, false)
-	_, out = updateSpeakers(quiet, seen, nil, now.Add(80*time.Millisecond))
-	if len(out) != 1 {
-		t.Fatal("single missing frame flickered")
+	activeAfter := func(delay time.Duration) int {
+		rows := d.members(quiet, anchor, 96, now.Add(delay))
+		return len(rosterActivity(quiet, seen, rows, now.Add(delay)))
 	}
-	_, out = updateSpeakers(quiet, seen, nil, now.Add(150*time.Millisecond))
-	if len(out) != 0 {
-		t.Fatal("release did not expire")
+	if activeAfter(50*time.Millisecond) != 1 || activeAfter(100*time.Millisecond) != 0 {
+		t.Fatal("speaking release grace did not track the current name")
 	}
-	// If another name replaces this row during the hold time, drop it.
 	r := rows[0].name
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		for x := r.Min.X; x < r.Max.X; x++ {
-			i := (y*quiet.size.X + x) * 4
-			quiet.pixels[i], quiet.pixels[i+1], quiet.pixels[i+2] = 59, 50, 44
-		}
-	}
-	_, out = updateSpeakers(quiet, seen, nil, now.Add(30*time.Millisecond))
-	if len(out) != 0 {
-		t.Fatal("stale speaker after reorder")
+	fillFrame(quiet, r, rows[0].background)
+	fillFrame(quiet, r.Inset(3), color.NRGBA{255, 255, 255, 255})
+	if activeAfter(30*time.Millisecond) != 0 {
+		t.Fatal("replacement inherited previous speaker's highlight")
 	}
 }
 

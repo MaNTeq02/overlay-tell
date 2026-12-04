@@ -22,6 +22,7 @@ var (
 	getForeground            = user32.NewProc("GetForegroundWindow")
 	getWindowThreadProcessID = user32.NewProc("GetWindowThreadProcessId")
 
+	dwmBounds     = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmGetWindowAttribute")
 	setWindowPos  = user32.NewProc("SetWindowPos")
 	setWindowText = user32.NewProc("SetWindowTextW")
 )
@@ -132,7 +133,7 @@ var (
 	surface                                      layeredBitmap
 	deadline, lastFrame                          time.Time
 	gotFrame                                     bool
-	minimizeOnSpeaker                            bool
+	minimizeOnFirstCard                          bool
 
 	stateText                      string
 	detector                       voiceDetector
@@ -144,6 +145,8 @@ var (
 )
 
 var lastFound []participant
+var messages []image.Rectangle
+var layoutUnit float64
 
 func setText(hwnd uintptr, text string) {
 	setWindowText.Call(hwnd, uintptr(unsafe.Pointer(utf16(text))))
@@ -163,6 +166,7 @@ func resetFrames() {
 	recent = nil
 	displayed = nil
 	lastFound = nil
+	messages = nil
 	detector = voiceDetector{}
 	gotFrame = false
 	hideBadge()
@@ -195,11 +199,11 @@ func selectCall() {
 		return
 	}
 	stream = s
-	minimizeOnSpeaker = true
+	minimizeOnFirstCard = true
 	source = selected
 	var bounds, outer rect
 	user32.NewProc("GetWindowRect").Call(window, uintptr(unsafe.Pointer(&outer)))
-	hr, _, _ := syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmGetWindowAttribute").Call(window, 9, uintptr(unsafe.Pointer(&bounds)), unsafe.Sizeof(bounds))
+	hr, _, _ := dwmBounds.Call(window, 9, uintptr(unsafe.Pointer(&bounds)), unsafe.Sizeof(bounds))
 	// WGC normally uses the DWM extended frame bounds. Some versions of Qt
 	// include non-client borders, in which case the outer bounds match instead.
 	if int32(hr) < 0 || (int(outer.right-outer.left) == s.size.X && int(outer.bottom-outer.top) == s.size.Y) {
@@ -216,10 +220,10 @@ func selectCall() {
 	referenceSize, referenceAnchor, referenceDPI = s.size, anchor, captureDPI
 	nextOpen = time.Time{}
 	user32.NewProc("EnableWindow").Call(backgroundButton, 1)
-	user32.NewProc("SetTimer").Call(mainWindow, 1, 25, 0)
+	user32.NewProc("SetTimer").Call(mainWindow, 1, 16, 0)
 	lastFrame = time.Now()
 	gotFrame = false
-	setText(toggleButton, "توقف نمایش گوینده")
+	setText(toggleButton, "توقف اورلی")
 	status("در حال دریافت تصویر تماس…")
 }
 func tick() {
@@ -283,22 +287,30 @@ func tick() {
 	if pixels == nil {
 		// A quiet Telegram window may never emit another frame after the
 		// transition to silence. Complete outstanding release timers anyway.
-		if len(recent) > len(lastFound) && len(stream.pixels) > 0 {
-			before := len(displayed)
-			recent, displayed = updateSpeakers(callFrame{stream.pixels, stream.size}, recent, lastFound, now)
-			if len(displayed) != before {
-				if len(displayed) == 0 {
-					hideBadge()
-					status("فعال است؛ منتظر گوینده…")
-				} else {
+		if len(recent) > 0 && len(stream.pixels) > 0 {
+			// A coalesced static frame can still have a release timer pending.
+			pending := false
+			for i, p := range lastFound {
+				if p.idle && i < len(displayed) && !displayed[i].idle {
+					pending = true
+					break
+				}
+			}
+			if pending {
+				f := callFrame{stream.pixels, stream.size}
+				fresh := append([]participant(nil), lastFound...)
+				before := countSpeaking(displayed)
+				recent = rosterActivity(f, recent, fresh, now)
+				displayed = fresh
+				if countSpeaking(fresh) != before {
 					redrawLast()
-					status(fmt.Sprintf("در حال صحبت • %d", len(displayed)))
+					rosterStatus()
 				}
 			}
 		}
 		// WGC can coalesce identical frames. A static speaking row stays
 		// visible until Telegram changes its status or the window disappears.
-		if now.Sub(lastFrame) > 4*time.Second && (!gotFrame || background.active) {
+		if now.Sub(lastFrame) > 4*time.Second && !gotFrame {
 			resetFrames()
 			nextOpen = now.Add(100 * time.Millisecond)
 			status("در حال تازه‌سازی تصویر تماس…")
@@ -308,27 +320,46 @@ func tick() {
 	gotFrame = true
 	lastFrame = time.Now()
 	frame := callFrame{pixels, stream.size}
-	people := detector.detect(frame, anchor, captureDPI, now)
-	lastFound = people
-	recent, displayed = updateSpeakers(frame, recent, people, now)
-	people = displayed
-	if len(people) == 0 {
+	lastFound = detector.members(frame, anchor, captureDPI, now)
+	displayed = append(displayed[:0], lastFound...)
+	recent = rosterActivity(frame, recent, displayed, now)
+	layoutUnit = detector.column.unit
+	if layoutUnit <= 0 {
+		layoutUnit = float64(captureDPI) / 96
+	}
+	messages = nil
+	if controls, ok := frame.controls(layoutUnit); ok {
+		messages = frame.messageBubbles(controls, displayed)
+	}
+	if len(displayed) == 0 && len(messages) == 0 {
 		hideBadge()
-		status("فعال است؛ منتظر گوینده…")
+		status("منتظر فهرست اعضای تماس…")
 		return
 	}
-	if !showBadge(frame, people) {
-		stop("ویندوز نتوانست کارت گوینده را نمایش دهد.")
+	if !showBadge(frame, displayed) {
+		stop("ویندوز نتوانست کارت تماس را نمایش دهد.")
 		return
 	}
-	if minimizeOnSpeaker {
+	if minimizeOnFirstCard {
 		user32.NewProc("ShowWindow").Call(mainWindow, 7) // SW_SHOWMINNOACTIVE
-		minimizeOnSpeaker = false
+		minimizeOnFirstCard = false
 	}
-	status(fmt.Sprintf("در حال صحبت • %d", len(people)))
+	rosterStatus()
+}
+func countSpeaking(rows []participant) int {
+	n := 0
+	for _, p := range rows {
+		if !p.idle {
+			n++
+		}
+	}
+	return n
+}
+func rosterStatus() {
+	status(fmt.Sprintf("اعضای قابل‌مشاهده: %d    •    در حال صحبت: %d", len(displayed), countSpeaking(displayed)))
 }
 func redrawLast() {
-	if stream != nil && len(displayed) > 0 {
+	if stream != nil && (len(displayed) > 0 || len(messages) > 0) {
 		showBadge(callFrame{stream.pixels, stream.size}, displayed)
 	}
 }
@@ -344,7 +375,7 @@ func showBadge(frame callFrame, people []participant) bool {
 	dpi, _, _ := user32.NewProc("GetDpiForWindow").Call(active)
 	d := max(96, int(dpi))
 	margin := 16 * d / 96
-	img := badgeImage(frame, people, d*prefs.Percent/100, int(info.work.right-info.work.left)-2*margin, int(info.work.bottom-info.work.top)-2*margin, prefs.Left)
+	img := callOverlayImage(frame, people, messages, d*prefs.Percent/100, int(info.work.right-info.work.left)-2*margin, int(info.work.bottom-info.work.top)-2*margin, prefs.Left, layoutUnit)
 	if img == nil {
 		return false
 	}
@@ -360,10 +391,20 @@ func badgeProc(hwnd, msg, w, l uintptr) uintptr {
 }
 func windowProc(hwnd, msg, w, l uintptr) uintptr {
 	switch msg {
+	case wmFrameReady:
+		frameQueued.Store(false)
+		if stream != nil {
+			tick()
+		}
+		return 0
 	case wmTimer:
 		tick()
 		return 0
 	case wmHotkey:
+		if w == emojiHotkey {
+			openEmojiPicker()
+			return 0
+		}
 		if w == hotkeyID {
 			if source.handle != 0 {
 				stop("نمایش متوقف شد.")
@@ -379,6 +420,9 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		return 0
 	case wmCommand:
 		switch w & 0xffff {
+		case emojiID:
+			openEmojiPicker()
+			return 0
 		case sideID:
 			if w>>16 == 1 {
 				changedSettings()
@@ -408,6 +452,7 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		background.leave(false)
 		user32.NewProc("KillTimer").Call(hwnd, 1)
 		user32.NewProc("UnregisterHotKey").Call(hwnd, hotkeyID)
+		user32.NewProc("UnregisterHotKey").Call(hwnd, emojiHotkey)
 		if stream != nil {
 			stream.close()
 			stream = nil
@@ -444,7 +489,7 @@ func main() {
 		}
 	}
 	mainWindow, _, _ = createWindow.Call(0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerControl"))), uintptr(unsafe.Pointer(utf16("Telegram Speaker Overlay"))),
-		0x00CA0000, 0x80000000, 0x80000000, 540, 348, 0, 0, instance, 0)
+		0x00CA0000, 0x80000000, 0x80000000, 540, 376, 0, 0, instance, 0)
 	// WS_EX_LAYERED | TRANSPARENT | NOACTIVATE | TOOLWINDOW: mouse and
 	// keyboard input continue to go to the app underneath the speaker badges.
 	badge, _, _ = createWindow.Call(0x080800A0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerBadge"))), 0, 0x80000000, 0, 0, 1, 1, 0, 0, instance, 0)
@@ -464,7 +509,12 @@ func main() {
 	backgroundButton = addControl(mainWindow, instance, "BUTTON", "تماس در پس‌زمینه", 0x10000, 25, 83, 194, 34, backgroundID)
 	user32.NewProc("EnableWindow").Call(backgroundButton, 0)
 	addSettings(mainWindow, instance)
-	statusLabel = addControl(mainWindow, instance, "STATIC", "آمادهٔ انتخاب تماس", 2, 12, 218, 490, 48, 0)
+	emojiCaption := "پیام و ایموجی تماس"
+	if ok, _, _ := user32.NewProc("RegisterHotKey").Call(mainWindow, emojiHotkey, 0x4003, 'E'); ok != 0 {
+		emojiCaption += "  (Ctrl + Alt + E)"
+	}
+	addControl(mainWindow, instance, "BUTTON", emojiCaption, 0x10000, 25, 218, 285, 34, emojiID)
+	statusLabel = addControl(mainWindow, instance, "STATIC", "آمادهٔ انتخاب تماس", 2, 12, 263, 490, 34, 0)
 	user32.NewProc("SetTimer").Call(mainWindow, 1, 160, 0)
 	user32.NewProc("ShowWindow").Call(mainWindow, 1)
 	var msg message

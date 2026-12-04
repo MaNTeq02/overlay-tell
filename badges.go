@@ -39,6 +39,11 @@ func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int,
 		cx, cy := float64(left+l.width)-float64(height)/2, float64(top)+float64(height)/2
 		photoRadius := float64(dp(16))
 		plate := color.NRGBA{18, 30, 44, 239}
+		ring, bars := color.NRGBA{74, 222, 129, 255}, color.NRGBA{111, 226, 153, 255}
+		if p.idle {
+			ring = color.NRGBA{128, 139, 153, 255}
+			bars = color.NRGBA{159, 169, 182, 255}
+		}
 		for y := top; y < top+height; y++ {
 			for x := left; x < left+l.width; x++ {
 				px, py := float64(x)+0.5, float64(y)+0.5
@@ -49,7 +54,7 @@ func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int,
 				cover := clamp01(rad + 0.5 - math.Hypot(px-nx, py-ny))
 				blend(dst, x, y, plate, cover)
 				dist := math.Hypot(px-cx, py-cy)
-				blend(dst, x, y, color.NRGBA{75, 226, 183, 255}, clamp01(photoRadius+2.5*scale+0.5-dist))
+				blend(dst, x, y, ring, clamp01(photoRadius+2.5*scale+0.5-dist))
 				blend(dst, x, y, color.NRGBA{14, 29, 39, 255}, clamp01(photoRadius+1*scale+0.5-dist))
 				if dist < photoRadius+0.5 {
 					u := (px - cx + photoRadius) / (2 * photoRadius)
@@ -58,12 +63,16 @@ func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int,
 				}
 			}
 		}
-		for k, bar := range []float64{5, 12, 8} {
+		levels := [3]float64{5, 12, 8}
+		if p.idle {
+			levels = [3]float64{3, 3, 3}
+		}
+		for k, bar := range levels {
 			h := dp(bar)
 			x := left + dp(8) + k*dp(3)
 			for y := (height - h) / 2; y < (height-h)/2+h; y++ {
 				for xx := x; xx < x+dp(1.5); xx++ {
-					blend(dst, xx, top+y, color.NRGBA{104, 222, 193, 255}, 1)
+					blend(dst, xx, top+y, bars, 1)
 				}
 			}
 		}

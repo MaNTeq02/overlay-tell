@@ -24,6 +24,10 @@ type voiceDetector struct {
 // each scanline. This retains the full silhouette during Telegram's animated
 // gray-to-green transition, when its green pixels can be disconnected.
 func (f callFrame) columnSpeakers(col micColumn, start int, learned bool) []participant {
+	return f.scanColumn(col, start, learned, false)
+}
+
+func (f callFrame) scanColumn(col micColumn, start int, learned, all bool) []participant {
 	s := func(n int) int { return max(1, int(math.Round(float64(n)*col.unit))) }
 	cx := col.x
 	if cx-s(14) < 0 || cx+s(14) >= f.size.X {
@@ -35,7 +39,7 @@ func (f callFrame) columnSpeakers(col micColumn, start int, learned bool) []part
 	ink, tint, strong := 0, 0, 0
 	finish := func() {
 		h, w := last-top+1, highX-lowX+1
-		if h < s(12) || h > s(24) || w < s(7) || w > s(21) || ink*10 > h*w*8 {
+		if h < s(12) || h > s(24) || w < s(7) || w > s(23) || ink*10 > h*w*8 {
 			return
 		}
 		if abs(lowX+highX-2*cx) > s(9) {
@@ -45,10 +49,10 @@ func (f callFrame) columnSpeakers(col micColumn, start int, learned bool) []part
 		// changes. Otherwise require separate green ink in the status line.
 		requiresStatus := !learned || strong < max(s(6), ink/4)
 		// Exclude red/slashed mute icons when searching via status alone.
-		if tint == 0 && w > h {
+		if !all && tint == 0 && w > h {
 			return
 		}
-		p, ok := f.readParticipant((lowX+highX)/2, (top+last)/2, col.unit, requiresStatus)
+		p, ok := f.readParticipant((lowX+highX)/2, (top+last)/2, col.unit, !all && requiresStatus)
 		if !ok {
 			return
 		}
@@ -61,6 +65,24 @@ func (f callFrame) columnSpeakers(col micColumn, start int, learned bool) []part
 		if gap < 0 || gap > s(33) {
 			return
 		}
+		if all {
+			// Telegram's invited-person icon has two feet at opposite ends.
+			// A muted/unmuted mic ends in a stalk; a raised hand has a compact base.
+			lo, hi := f.size.X, -1
+			for y := last - s(1) + 1; y <= last; y++ {
+				b := f.at(cx+s(14), y)
+				for x := lowX; x <= highX; x++ {
+					if distance(f.at(x, y), b) >= 27 {
+						lo = min(lo, x)
+						hi = max(hi, x)
+					}
+				}
+			}
+			if hi-lo+1 > s(10) {
+				return
+			}
+		}
+		p.idle = p.idle && requiresStatus
 		result = append(result, p)
 	}
 	for y := max(0, start); y < f.size.Y; y++ {
@@ -69,7 +91,7 @@ func (f callFrame) columnSpeakers(col micColumn, start int, learned bool) []part
 		found := false
 		for x := cx - s(10); x <= cx+s(10); x++ {
 			c := f.at(x, y)
-			if distance(c, bg) < 27 || distance(c, opposite) < 27 || int(c.R)-int(c.G) > 26 {
+			if distance(c, bg) < 27 || distance(c, opposite) < 27 || (!all && int(c.R)-int(c.G) > 26) {
 				continue
 			}
 			found = true
