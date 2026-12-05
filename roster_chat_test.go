@@ -268,3 +268,51 @@ func TestCameraTileAboveMembers(t *testing.T) {
 		}
 	}
 }
+
+// A two-column video grid occupies the space above the compact roster.
+func TestFiveSixCameraGrid(t *testing.T) {
+	for _, rtl := range []bool{false, true} {
+		var detector voiceDetector
+		for frame, count := range []int{0, 5, 6, 6, 5, 0} {
+			mask := 1 << (frame % 2)
+			src := callFixture(1, mask, rtl)
+			offset := ((count + 1) / 2) * 68
+			f := callFrame{make([]byte, 380*(520+offset)*4), image.Pt(380, 520+offset)}
+			stride := 380 * 4
+			copy(f.pixels, src.pixels[:50*stride])
+			copy(f.pixels[(50+offset)*stride:], src.pixels[50*stride:])
+			for tile := 0; tile < count; tile++ {
+				left, top := 16+(tile%2)*174, 50+(tile/2)*68
+				for y := 0; y < 66; y++ {
+					for x := 0; x < 172; x++ {
+						i := ((top+y)*380 + left + x) * 4
+						f.pixels[i] = byte(x + frame*13)
+						f.pixels[i+1] = byte(y*2 + tile*17)
+						f.pixels[i+2] = byte(x/2 + y)
+					}
+				}
+				// Copy a real microphone silhouette into the corner of each tile.
+				for y := 0; y < 20; y++ {
+					for x := 0; x < 16; x++ {
+						sx := 330 + x
+						if rtl {
+							sx = 379 - sx
+						}
+						from := ((74+y)*380 + sx) * 4
+						to := ((top+45+y)*380 + left + 141 + x) * 4
+						copy(f.pixels[to:to+4], src.pixels[from:from+4])
+					}
+				}
+			}
+			rows := detector.members(f, image.Pt(83, 83), 96, time.Now())
+			if len(rows) != 2 {
+				t.Fatalf("frame %d cameras %d RTL %t: %v", frame, count, rtl, rows)
+			}
+			for i, row := range rows {
+				if abs(row.centerY-(83+offset+52*i)) > 2 || row.idle != (mask&(1<<i) == 0) {
+					t.Fatalf("frame %d cameras %d row %d: %v", frame, count, i, row)
+				}
+			}
+		}
+	}
+}
