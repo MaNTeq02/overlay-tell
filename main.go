@@ -246,7 +246,9 @@ func tick() {
 		if !background.active || now.After(background.retryAfter) {
 			resetFrames()
 			background.enter(iconic != 0)
-			nextOpen = now
+			// Wait for DWM to recompose the restored window before opening a
+			// fresh capture session. Live frames still use FrameArrived.
+			nextOpen = now.Add(160 * time.Millisecond)
 			status("در حال انتقال تماس به پس‌زمینه…")
 		}
 		return

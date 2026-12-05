@@ -148,7 +148,11 @@ func TestNativeCaptureAfterMinimize(t *testing.T) {
 	// fresh frames while the controller remains minimized.
 	user32.NewProc("ShowWindow").Call(h, 0)
 	tick()
-	spinDesktop(t, func() bool { tick(); return background.parked && stream != nil && gotFrame })
+	spinDesktop(t, func() bool {
+		tick()
+		v, _, _ := isWindowVisible.Call(h)
+		return background.hidden && v != 0 && stream != nil && gotFrame
+	})
 	if iconic, _, _ := user32.NewProc("IsIconic").Call(mainWindow); iconic == 0 {
 		t.Fatal("capture restored the overlay settings")
 	}
