@@ -7,6 +7,7 @@ import os
 import sys
 from queue import Empty, SimpleQueue
 import threading
+import time
 import tkinter as tk
 from tkinter import simpledialog, ttk
 
@@ -216,10 +217,11 @@ class TelegramSource:
 
 
 class App:
-    def __init__(self, root, port=None, token=None):
+    def __init__(self, root, port=None, token=None, hybrid=False):
         self.root = root
         self.events = SimpleQueue()
-        self.hybrid = port is not None
+        self.hybrid = hybrid
+        self.startup_ready = port is None
         self.source = TelegramSource(self.events, self.hybrid)
         self.portraits = {}
         self.manual = {}
@@ -230,8 +232,6 @@ class App:
         self.local_rows = []
         self.voice_labels = {}
         self.voice_note = tk.StringVar(value="گروه را انتخاب کن، سپس همان تماس را در اورلی Go انتخاب کن.")
-        if self.hybrid:
-            threading.Thread(target=listen_to_capture, args=(port,token,self.events), daemon=True).start()
         self.generation = 0
         self.roster = Roster()
         self.call_name = ""
@@ -292,6 +292,15 @@ class App:
         self.overlay.update_idletasks()
         click_through(self.overlay)
         self.poll()
+        if port is not None:
+            self.root.after_idle(self.announce_startup, port, token)
+
+    def announce_startup(self, port, token):
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after(800, lambda: self.root.attributes("-topmost", False))
+        threading.Thread(target=listen_to_capture, args=(port, token, self.events, self.hybrid),
+                         daemon=True).start()
 
     def connect(self):
         raw_id, api_hash = self.api_id.get().strip(), self.api_hash.get().strip()
@@ -354,7 +363,7 @@ class App:
             elif level == 0:
                 label.configure(text="●",fg=DIM)
             else:
-                label.configure(text="⊘" if muted else "◌",fg=DIM)
+                label.configure(text="◌", fg=DIM)
         if self.manual_peer is None and self.local_rows:
             self.voice_note.set(f"{len(match)} عضو به نشانگر صحبت وصل است. ◌ یعنی تطبیق تصویری تأیید نشده.")
 
@@ -386,7 +395,12 @@ class App:
         try:
             while True:
                 kind, data = self.events.get_nowait()
-                if kind == "voice":
+                if kind == "launcher_ready":
+                    self.startup_ready = True
+                elif kind == "launcher_failed":
+                    self.root.after_idle(self.close)
+                    return
+                elif kind == "voice":
                     self.receive_voice(data)
                 elif kind == "voice_closed":
                     self.local_rows = []
@@ -510,6 +524,14 @@ def smoke_test(root, app):
     app.roster = Roster(tuple(Member(i, f"عضو {i}", False) for i in range(100)), 100)
     app.draw()
     root.update()
+    deadline = time.monotonic() + 10
+    while not app.startup_ready and time.monotonic() < deadline:
+        root.update()
+        time.sleep(0.01)
+    if not app.startup_ready:
+        raise RuntimeError("The launcher's readiness check did not succeed")
+    if app.hybrid and next(iter(app.voice_labels.values())).cget("text") != "◌":
+        raise RuntimeError("An unmatched member did not get the unknown indicator")
     if not app.overlay.winfo_ismapped():
         raise RuntimeError("Overlay did not appear")
     app.page(1)
@@ -526,10 +548,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--visual-port", type=int)
     parser.add_argument("--visual-token")
+    parser.add_argument("--ready-port", type=int)
+    parser.add_argument("--ready-token")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     root = tk.Tk()
-    app = App(root, args.visual_port, args.visual_token)
+    app = App(root, args.visual_port or args.ready_port, args.visual_token or args.ready_token,
+              hybrid=args.visual_port is not None)
     if args.self_test:
         smoke_test(root, app)
     else:

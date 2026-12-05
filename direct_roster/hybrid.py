@@ -69,15 +69,23 @@ def match_voice(member_ids, portraits, manual, rows):
             for peer, i in result.items()}
 
 
-def listen_to_capture(port, token, events):
+def listen_to_capture(port, token, events, hybrid=True):
+    ready = False
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=12) as stream:
-            stream.settimeout(None)
             stream.sendall((token + "\n").encode("ascii"))
             with stream.makefile("rb") as reader:
-                while line := reader.readline(256 * 1024):
-                    events.put(("voice", json.loads(line)))
+                if reader.readline(16) != b"READY\n":
+                    raise OSError("Startup handshake was not acknowledged")
+                ready = True
+                events.put(("launcher_ready", None))
+                if hybrid:
+                    stream.settimeout(None)
+                    while line := reader.readline(256 * 1024):
+                        events.put(("voice", json.loads(line)))
     except (OSError, ValueError):
-        pass
+        if not ready:
+            events.put(("launcher_failed", None))
     finally:
-        events.put(("voice_closed", None))
+        if ready and hybrid:
+            events.put(("voice_closed", None))

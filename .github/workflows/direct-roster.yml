@@ -30,14 +30,7 @@ jobs:
       - run: python -m unittest discover -s direct_roster -v
       - run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name ${{ matrix.executable }} direct_roster/main.py
       - name: Smoke test the packaged overlay
-        shell: pwsh
-        run: |
-          $app = Start-Process -FilePath "./dist/${{ matrix.executable }}.exe" -ArgumentList "--self-test" -PassThru
-          if (-not $app.WaitForExit(60000)) {
-            $app.Kill()
-            throw "Packaged roster did not exit"
-          }
-          if ($app.ExitCode -ne 0) { throw "Roster smoke test exited with code $($app.ExitCode)" }
+        run: python direct_roster/verify_startup.py "./dist/${{ matrix.executable }}.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.executable }}
