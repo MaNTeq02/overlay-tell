@@ -42,5 +42,5 @@ On 64-bit Windows with Go 1.25 or newer, run
 
 ```powershell
 go test ./...
-go build -trimpath -ldflags="-s -w -H=windowsgui" -o TelegramCallOverlay.exe .
+go build -buildvcs=false -trimpath -ldflags="-s -w -H=windowsgui" -o TelegramCallOverlay.exe .
 ```

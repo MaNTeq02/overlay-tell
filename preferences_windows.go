@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	sideID       = 111
-	sizeID       = 112
-	backgroundID = 113
+	sideID          = 111
+	sizeID          = 112
+	backgroundID    = 113
+	gameDisplayHint = "برای بازی، حالت تصویر را روی Borderless Fullscreen یا Windowed بگذار."
 )
 
 var (
@@ -51,7 +52,7 @@ func addSettings(hwnd, instance uintptr) {
 	sendControl(sizeSlider, 0x417, 0, 5)
 	sendControl(sizeSlider, 0x405, 1, uintptr(prefs.Percent))
 	setText(sizeText, fmt.Sprintf("اندازه  %d%%", prefs.Percent))
-	settingsWarning = addControl(hwnd, instance, "STATIC", "", 2, 12, 303, 490, 24, 0)
+	settingsWarning = addControl(hwnd, instance, "STATIC", gameDisplayHint, 2, 12, 303, 490, 24, 0)
 }
 func changedSettings() {
 	prefs.Left = sendControl(positionBox, 0x147, 0, 0) == 1
@@ -69,6 +70,6 @@ func saveSettings() {
 	if err := writePreferences(settingsPath, prefs); err != nil {
 		setText(settingsWarning, "تنظیمات اعمال شد؛ ذخیره روی دیسک ممکن نشد.")
 	} else {
-		setText(settingsWarning, "")
+		setText(settingsWarning, gameDisplayHint)
 	}
 }
