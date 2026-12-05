@@ -556,9 +556,10 @@ class App:
         width, height = self.cards.paint(visible, self.avatar_photos, side, scale, live_voice=self.hybrid)
         x = screen_w - width - 16 if side == "راست" else 16
         self.overlay.geometry(f"{width}x{height}+{x}+20")
-        self.overlay.deiconify()
-        self.overlay.lift()
-        click_through(self.overlay)
+        if not self.overlay.winfo_ismapped():
+            self.overlay.deiconify()
+            self.overlay.lift()
+            click_through(self.overlay)
         self.refresh_voice()
 
     def close(self):
@@ -610,8 +611,13 @@ def smoke_test(root, app):
     app.side.set("چپ")
     app.size.set("بزرگ")
     app.draw()
-    root.update()
-    if not app.overlay.geometry().endswith("+16+20") or app.overlay.winfo_width() <= normal_width:
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        root.update()
+        if app.overlay.geometry().endswith("+16+20") and app.overlay.winfo_width() > normal_width:
+            break
+        time.sleep(0.01)
+    else:
         raise RuntimeError(f"Card geometry {app.overlay.geometry()} after resizing from width {normal_width}")
     app.page(1)
     if app.offset == 0:
