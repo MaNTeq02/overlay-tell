@@ -358,9 +358,9 @@ func TestVideoCaptionAndFadedMember(t *testing.T) {
 			stride := f.size.X * 4
 			paint := func(center, original int) {
 				for y := -21 * scale; y <= 21*scale; y++ {
-					from := (original*scale+y)*stride + 24*scale*4
-					to := (center*scale+y)*stride + 24*scale*4
-					copy(f.pixels[to:to+332*scale*4], source.pixels[from:from+332*scale*4])
+					from := (original*scale+y)*stride + 20*scale*4
+					to := (center*scale+y)*stride + 20*scale*4
+					copy(f.pixels[to:to+340*scale*4], source.pixels[from:from+340*scale*4])
 				}
 			}
 			paint(225, 135)
@@ -384,6 +384,14 @@ func TestVideoCaptionAndFadedMember(t *testing.T) {
 			anchor := image.Pt(82*scale, 277*scale)
 			if rtl {
 				anchor.X = f.size.X - 1 - anchor.X
+			}
+			micX := f.size.X - 44*scale
+			if rtl {
+				micX = 44 * scale
+			}
+			unbounded := f.scanColumn(micColumn{micX, float64(scale)}, 0, true, true)
+			if len(unbounded) < 3 || abs(unbounded[0].centerY-225*scale) > 2*scale {
+				t.Fatalf("fixture did not produce a convincing video caption: %+v", unbounded)
 			}
 			if _, ok := f.rosterPanelTop(float64(scale)); !ok {
 				t.Fatal("roster panel seam missed")
