@@ -28,6 +28,8 @@ jobs:
           architecture: ${{ matrix.arch }}
       - run: python -m pip install -r direct_roster/requirements.txt pyinstaller==6.22.3
       - run: python -m unittest discover -s direct_roster -v
+      - name: Smoke test the overlay before packaging
+        run: python direct_roster/verify_startup.py python direct_roster/main.py
       - run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name ${{ matrix.executable }} direct_roster/main.py
       - name: Smoke test the packaged overlay
         run: python direct_roster/verify_startup.py "./dist/${{ matrix.executable }}.exe"

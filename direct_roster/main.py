@@ -8,6 +8,7 @@ import sys
 from queue import Empty, SimpleQueue
 import threading
 import time
+import traceback
 import tkinter as tk
 from tkinter import simpledialog, ttk
 
@@ -587,8 +588,10 @@ def smoke_test(root, app):
         raise RuntimeError("The launcher's readiness check did not succeed")
     if not app.overlay.winfo_ismapped():
         raise RuntimeError("Overlay did not appear")
-    if os.name == "nt" and app.overlay.attributes("-transparentcolor") != KEY:
-        raise RuntimeError("The canvas background is not transparent")
+    if os.name == "nt":
+        color = app.overlay.attributes("-transparentcolor")
+        if app.overlay.winfo_rgb(color) != app.overlay.winfo_rgb(KEY):
+            raise RuntimeError(f"The canvas transparency color is {color!r}")
     cards = app.cards
     card = cards.cards[0]
     cards.set_photo(0, Image.new("RGB", (72, 72), "#c34f29"))
@@ -608,8 +611,8 @@ def smoke_test(root, app):
     app.size.set("بزرگ")
     app.draw()
     root.update()
-    if app.overlay.winfo_x() != 16 or app.overlay.winfo_width() <= normal_width:
-        raise RuntimeError("The card position or size setting had no effect")
+    if not app.overlay.geometry().endswith("+16+20") or app.overlay.winfo_width() <= normal_width:
+        raise RuntimeError(f"Card geometry {app.overlay.geometry()} after resizing from width {normal_width}")
     app.page(1)
     if app.offset == 0:
         raise RuntimeError("Second page is inaccessible")
@@ -626,12 +629,18 @@ if __name__ == "__main__":
     parser.add_argument("--visual-token")
     parser.add_argument("--ready-port", type=int)
     parser.add_argument("--ready-token")
-    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--self-test", type=Path)
     args = parser.parse_args()
-    root = tk.Tk()
-    app = App(root, args.visual_port or args.ready_port, args.visual_token or args.ready_token,
-              hybrid=args.visual_port is not None)
-    if args.self_test:
-        smoke_test(root, app)
-    else:
-        root.mainloop()
+    try:
+        root = tk.Tk()
+        app = App(root, args.visual_port or args.ready_port, args.visual_token or args.ready_token,
+                  hybrid=args.visual_port is not None)
+        if args.self_test:
+            smoke_test(root, app)
+        else:
+            root.mainloop()
+    except Exception:
+        if not args.self_test:
+            raise
+        args.self_test.write_text(traceback.format_exc(), encoding="utf-8")
+        raise SystemExit(1)
