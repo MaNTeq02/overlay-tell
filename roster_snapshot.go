@@ -14,10 +14,6 @@ type rosterIdentity struct {
 
 func rosterKey(f callFrame, p participant) rosterIdentity {
 	var key rosterIdentity
-	threshold := 30
-	if p.faded {
-		threshold = 16
-	}
 	// Ignore the animated border. Sample the center with short averages
 	// so a one-pixel change in the microphone bounds cannot shift the hash.
 	for y := 0; y < 8; y++ {
@@ -38,6 +34,16 @@ func rosterKey(f callFrame, p participant) rosterIdentity {
 			}
 		}
 	}
+	key.name, key.nameWidth = rosterNameKey(f, p)
+	return key
+}
+
+func rosterNameKey(f callFrame, p participant) ([64]uint8, int) {
+	var signature [64]uint8
+	threshold := 30
+	if p.faded {
+		threshold = 16
+	}
 	// Integrate glyph coverage, so tiny text or a changed crop boundary
 	// cannot alias into a completely different pattern.
 	var ink, area [64]int
@@ -53,12 +59,11 @@ func rosterKey(f callFrame, p participant) rosterIdentity {
 	}
 	for i, n := range area {
 		if n > 0 {
-			key.name[i] = uint8(16 * ink[i] / n)
+			signature[i] = uint8(16 * ink[i] / n)
 		}
 	}
 
-	key.nameWidth = scaled(p.name.Dx(), 1/p.unit)
-	return key
+	return signature, scaled(p.name.Dx(), 1/p.unit)
 }
 
 // Match the best candidate using both regions. Tolerate a wider text crop

@@ -160,6 +160,9 @@ func hideBadge() {
 	gameView = overlayView{}
 }
 func resetFrames() {
+	if hybridBridge != nil {
+		hybridBridge.observe(hybridEpoch, nil)
+	}
 	if stream != nil {
 		stream.close()
 		stream = nil
@@ -202,6 +205,7 @@ func selectCall() {
 	stream = s
 	minimizeOnFirstCard = true
 	source = selected
+	hybridEpoch++
 	var bounds, outer rect
 	user32.NewProc("GetWindowRect").Call(window, uintptr(unsafe.Pointer(&outer)))
 	hr, _, _ := dwmBounds.Call(window, 9, uintptr(unsafe.Pointer(&bounds)), unsafe.Sizeof(bounds))
@@ -306,6 +310,7 @@ func tick() {
 		frame.trimCoveredNames(displayed, messages)
 	}
 	tickRosterScan(now)
+	publishVoice(frame, displayed)
 	if len(displayed) == 0 && len(messages) == 0 && len(snapshot.members) == 0 {
 		hideBadge()
 		status("منتظر فهرست اعضای تماس…")
@@ -351,6 +356,9 @@ func redrawLast() {
 	}
 }
 func showBadge(frame callFrame, people []participant) bool {
+	if hybridBridge != nil {
+		return true
+	}
 	if gameView.screen.active == 0 {
 		active, _, _ := getForeground.Call()
 		if active == 0 {
@@ -399,13 +407,26 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		case event := <-rosterAPIResult:
 			if event.finished || event.err != nil {
 				setText(rosterAPIButton, rosterAPILabel)
+				setText(hybridButton, hybridRosterLabel)
 				user32.NewProc("EnableWindow").Call(rosterAPIButton, 1)
+				user32.NewProc("EnableWindow").Call(hybridButton, 1)
+			}
+			if event.finished && event.bridge != nil {
+				hybridBridge = nil
+				user32.NewProc("EnableWindow").Call(scanRosterButton, 1)
+				redrawLast()
 			}
 			if event.err != nil {
 				updateDialog(hwnd, "اجرای فهرست مستقیم با خطا روبه‌رو شد.\n"+event.err.Error())
 			} else if !event.finished {
 				setText(rosterAPIButton, "فهرست مستقیم باز است")
 				stop("فهرست مستقیم باز شد. گروه تماس را در آن انتخاب کن.")
+				hybridBridge = event.bridge
+				if hybridBridge != nil {
+					setText(hybridButton, "حالت ترکیبی باز است")
+					user32.NewProc("EnableWindow").Call(scanRosterButton, 0)
+					status("همان گروه را در فهرست API و پنجرهٔ تماس تلگرام انتخاب کن.")
+				}
 			}
 		default:
 		}
@@ -441,6 +462,10 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		tick()
 		return 0
 	case wmHotkey:
+		if w == hybridPickHotkey {
+			pickHybridMember()
+			return 0
+		}
 		if w == nextRosterHotkey {
 			nextRosterPage()
 			return 0
@@ -464,8 +489,11 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		return 0
 	case wmCommand:
 		switch w & 0xffff {
+		case hybridRosterID:
+			openRosterAPI(true)
+			return 0
 		case rosterAPIID:
-			openRosterAPI()
+			openRosterAPI(false)
 			return 0
 		case scanRosterID:
 			startRosterScan()
@@ -504,6 +532,10 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		}
 		return 0
 	case wmDestroy:
+		if hybridBridge != nil {
+			hybridBridge.cancel()
+		}
+		user32.NewProc("UnregisterHotKey").Call(hwnd, hybridPickHotkey)
 		saveSettings()
 		background.leave(false)
 		user32.NewProc("KillTimer").Call(hwnd, 1)
@@ -549,7 +581,7 @@ func main() {
 		}
 	}
 	mainWindow, _, _ = createWindow.Call(0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerControl"))), uintptr(unsafe.Pointer(utf16("Telegram Speaker Overlay"))),
-		0x00CA0000, 0x80000000, 0x80000000, 540, 469, 0, 0, instance, 0)
+		0x00CA0000, 0x80000000, 0x80000000, 540, 510, 0, 0, instance, 0)
 	// WS_EX_LAYERED | TRANSPARENT | NOACTIVATE | TOOLWINDOW: mouse and
 	// keyboard input continue to go to the app underneath the speaker badges.
 	badge, _, _ = createWindow.Call(0x080800A0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerBadge"))), 0, 0x80000000, 0, 0, 1, 1, 0, 0, instance, 0)
@@ -586,6 +618,8 @@ func main() {
 	}
 	addControl(mainWindow, instance, "BUTTON", nextLabel, 0x10000, 270, 337, 233, 33, nextRosterID)
 	rosterAPIButton = addControl(mainWindow, instance, "BUTTON", rosterAPILabel, 0x10000, 25, 380, 478, 33, rosterAPIID)
+	hybridButton = addControl(mainWindow, instance, "BUTTON", hybridRosterLabel, 0x10000, 25, 422, 478, 33, hybridRosterID)
+	user32.NewProc("RegisterHotKey").Call(mainWindow, hybridPickHotkey, 0x4003, 'J')
 	statusLabel = addControl(mainWindow, instance, "STATIC", "آمادهٔ انتخاب تماس", 2, 12, 263, 490, 34, 0)
 	user32.NewProc("SetTimer").Call(mainWindow, 1, 160, 0)
 	user32.NewProc("ShowWindow").Call(mainWindow, 1)
