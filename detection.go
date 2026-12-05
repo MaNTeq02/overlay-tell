@@ -220,11 +220,27 @@ func (f callFrame) voiceHalo(p participant) int {
 	var arcs [3]int
 	for _, v := range [8]image.Point{{100, 0}, {71, 71}, {0, 100}, {-71, 71}, {-100, 0}, {-71, -71}, {0, -100}, {71, -71}} {
 		for i, r := range [3]int{22, 24, 27} {
-			x, y := cx+scaled(r*v.X, p.unit/100), cy+scaled(r*v.Y, p.unit/100)
-			if image.Pt(x, y).In(image.Rectangle{Max: f.size}) {
-				c := f.at(x, y)
-				if emergingGreen(c) && int(c.G)-int(p.background.G) > 15 {
+			// Compare the candidate arc with the same direction outside the
+			// ring. A green block from a photo or preview has no outer edge.
+			bounds := image.Rectangle{Max: f.size}
+			sample := func(radius int) image.Point {
+				return image.Pt(cx+scaled(radius*v.X, p.unit/100), cy+scaled(radius*v.Y, p.unit/100))
+			}
+			outer := sample(r + 5)
+			if !outer.In(bounds) {
+				continue
+			}
+			bg := f.at(outer.X, outer.Y)
+			for _, radius := range []int{r, r - 1, r + 1} {
+				pt := sample(radius)
+				if !pt.In(bounds) {
+					continue
+				}
+				c := f.at(pt.X, pt.Y)
+				if emergingGreen(c) && int(c.G)-int(p.background.G) > 15 &&
+					int(c.G)-int(bg.G) >= 10 {
 					arcs[i]++
+					break
 				}
 			}
 		}

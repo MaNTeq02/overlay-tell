@@ -162,3 +162,30 @@ func TestOneFrameQuietSpeaker(t *testing.T) {
 		}
 	}
 }
+
+func TestHaloRequiresOuterEdge(t *testing.T) {
+	f := callFixture(1, 0, false)
+	var detector voiceDetector
+	at := image.Pt(82, 83)
+	now := time.Now()
+	rows := detector.members(f, at, 96, now)
+	p := rows[0]
+	cx := (p.avatar.Min.X + p.avatar.Max.X) / 2
+	green := color.NRGBA{109, 163, 120, 255}
+	for _, d := range []image.Point{{1, 0}, {0, 1}, {-1, 0}, {0, -1}} {
+		for r := 20; r <= 33; r++ {
+			circle(f, cx+r*d.X, p.centerY+r*d.Y, 1, green)
+		}
+	}
+	if rows = detector.members(f, at, 96, now); len(rows) != 2 || !rows[0].idle {
+		t.Fatalf("a broad green patch activated a silent member: %v", rows)
+	}
+	// A one-frame faint ring at an intermediate radius is still a pulse.
+	f = callFixture(1, 0, false)
+	for _, d := range []image.Point{{1, 0}, {0, 1}, {-1, 0}, {0, -1}} {
+		circle(f, cx+23*d.X, p.centerY+23*d.Y, 1, green)
+	}
+	if rows = detector.members(f, at, 96, now); len(rows) != 2 || rows[0].idle {
+		t.Fatalf("missed a brief ring: %v", rows)
+	}
+}
