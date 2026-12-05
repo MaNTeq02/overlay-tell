@@ -347,12 +347,12 @@ class App:
             return
         member_ids = {m.peer_id for m in self.roster.members}
         match = match_voice(member_ids,self.portraits,self.manual,self.local_rows)
-        for peer, (label, muted) in self.voice_labels.items():
-            observed = match.get(peer)
-            if observed is True:
-                label.configure(text="●",fg="#46d599")
-            elif observed is False:
-                label.configure(text="⊘" if muted else "●",fg=DIM)
+        for peer, label in self.voice_labels.items():
+            level = match.get(peer)
+            if level:
+                label.configure(text=("▂▄▂", "▃▆▄", "▄█▆")[level-1],fg="#46d599")
+            elif level == 0:
+                label.configure(text="●",fg=DIM)
             else:
                 label.configure(text="⊘" if muted else "◌",fg=DIM)
         if self.manual_peer is None and self.local_rows:
@@ -479,10 +479,10 @@ class App:
             frame = tk.Frame(self.overlay, bg=CARD, height=row_height-3)
             frame.pack(fill="x", padx=5, pady=(0, 3))
             frame.pack_propagate(False)
-            title = "●" if not member.muted else "⊘"
-            marker = tk.Label(frame, text=title, bg=CARD, fg=DIM, width=3)
+            title = "◌" if self.hybrid else ("●" if not member.muted else "⊘")
+            marker = tk.Label(frame, text=title, bg=CARD, fg=DIM, width=4)
             marker.pack(side="right", fill="y")
-            self.voice_labels[member.peer_id] = (marker, member.muted)
+            self.voice_labels[member.peer_id] = marker
             tk.Label(frame, text=name, bg=CARD, fg=TEXT, anchor="e",
                      font=("Segoe UI", 10)).pack(side="right", fill="both", expand=True)
         x = screen_w - width - 16 if self.side.get() == "راست" else 16

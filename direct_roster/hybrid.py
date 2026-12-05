@@ -65,7 +65,8 @@ def match_voice(member_ids, portraits, manual, rows):
         index = confident_choice([(matrix[i][column][0], i) for i in available], 19, 7)
         if index is not None and row_choices[index] == peer:
             result[peer] = index
-    return {peer: rows[i]["speaking"] for peer, i in result.items()}
+    return {peer: max(1, min(3, rows[i].get("level", 0))) if rows[i]["speaking"] else 0
+            for peer, i in result.items()}
 
 
 def listen_to_capture(port, token, events):
