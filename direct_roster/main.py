@@ -140,7 +140,9 @@ class TelegramSource:
             if key in cache:
                 continue
             try:
-                blob = await client.download_profile_photo(entity, file=bytes, download_big=False)
+                blob = await asyncio.wait_for(
+                    client.download_profile_photo(entity, file=bytes, download_big=False), timeout=8,
+                )
                 signature = portrait_signature(blob) if blob else None
             except errors.FloodWaitError as exc:
                 await asyncio.sleep(max(1, exc.seconds))
@@ -245,6 +247,9 @@ class App:
         self.manual = {}
         self.manual_peer = None
         self.voice_epoch = None
+        self.selected_group = None
+        self.capture_socket = None
+        self.voice_header = None
         self.ignored_epoch = None
         self.last_pick = 0
         self.local_rows = []
@@ -303,8 +308,11 @@ class App:
             self.manual_choices = ttk.Combobox(panel, state="readonly", width=39)
             self.manual_choices.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(8, 0))
             ttk.Button(panel, text="تطبیق دستی", command=self.arm_manual).grid(row=7, column=2, padx=(8, 0))
+            self.capture_button = ttk.Button(panel, text="انتخاب پنجرهٔ تماس (۴ ثانیه)",
+                                             command=self.request_capture, state="disabled")
+            self.capture_button.grid(row=8, column=0, columnspan=3, sticky="ew", pady=(6, 0))
             ttk.Label(panel, textvariable=self.voice_note, wraplength=500, justify="right",
-                      anchor="e").grid(row=8, column=0, columnspan=3, sticky="ew", pady=6)
+                      anchor="e").grid(row=9, column=0, columnspan=3, sticky="ew", pady=6)
         self.overlay = tk.Toplevel(root)
         self.overlay.withdraw()
         self.overlay.overrideredirect(True)
@@ -352,15 +360,30 @@ class App:
     def select(self, _):
         index = self.groups.current()
         if index >= 0:
+            peer = self.group_ids[index]
             self.note.set("در حال خواندن تماس…")
-            if self.hybrid:
+            if self.hybrid and self.selected_group is not None and peer != self.selected_group:
+                # A switch of API groups needs a new Windows call selection.
+                # The first group may use a call already selected in Go.
                 self.ignored_epoch = self.voice_epoch
                 self.manual.clear()
                 self.manual_peer = None
                 self.local_rows = []
-                self.voice_note.set("همان تماس را با Ctrl + Alt + T در اورلی Go انتخاب کن.")
                 self.refresh_voice()
-            self.source.submit(self.source.select(self.group_ids[index]))
+            self.selected_group = peer
+            self.source.submit(self.source.select(peer))
+
+    def request_capture(self):
+        stream = self.capture_socket
+        if stream is None:
+            return
+        self.voice_note.set("۴ ثانیه فرصت داری ماوس را روی عکس یکی از اعضای همان تماس ببری.")
+        def send():
+            try:
+                stream.sendall(b"SELECT\n")
+            except OSError:
+                self.events.put(("voice_closed", None))
+        threading.Thread(target=send, daemon=True).start()
 
     def arm_manual(self):
         index = self.manual_choices.current()
@@ -397,8 +420,18 @@ class App:
                 label.configure(text="●",fg=DIM)
             else:
                 label.configure(text="◌", fg=DIM)
+        if self.capture_socket is None:
+            text = "اتصال به تشخیص‌گر Go بسته است."
+        elif not self.local_rows:
+            text = "Go هنوز ردیفی ندارد • انتخاب تماس: Ctrl + Alt + T"
+        elif match:
+            text = f"Go به {len(match)} عضو وصل است."
+        else:
+            text = f"Go {len(self.local_rows)} ردیف دارد • در انتظار تطبیق"
+        if self.voice_header is not None and self.voice_header.winfo_exists():
+            self.voice_header.configure(text=text)
         if self.manual_peer is None and self.local_rows:
-            self.voice_note.set(f"{len(match)} عضو به نشانگر صحبت وصل است. ◌ یعنی تطبیق تصویری تأیید نشده.")
+            self.voice_note.set(text + " ◌ یعنی تطبیق تصویری تأیید نشده.")
 
     def show_qr(self, url):
         self.close_qr()
@@ -430,12 +463,18 @@ class App:
                 kind, data = self.events.get_nowait()
                 if kind == "launcher_ready":
                     self.startup_ready = True
+                    if self.hybrid:
+                        self.capture_socket = data
+                        self.capture_button.state(["!disabled"])
                 elif kind == "launcher_failed":
                     self.root.after_idle(self.close)
                     return
                 elif kind == "voice":
                     self.receive_voice(data)
                 elif kind == "voice_closed":
+                    self.capture_socket = None
+                    if self.hybrid:
+                        self.capture_button.state(["disabled"])
                     self.local_rows = []
                     self.refresh_voice()
                     self.voice_note.set("اتصال به تشخیص‌گر Go بسته شد.")
@@ -504,6 +543,7 @@ class App:
             child.destroy()
         members = self.roster.members
         self.voice_labels = {}
+        self.voice_header = None
         if self.hybrid:
             selected = self.manual_choices.get()
             self.manual_ids = [member.peer_id for member in members]
@@ -516,7 +556,8 @@ class App:
             return
         width, row_height = 272, 32
         screen_h, screen_w = self.root.winfo_screenheight(), self.root.winfo_screenwidth()
-        self.page_size = max(1, (screen_h - 150) // row_height)
+        header_height = 54 if self.hybrid else 32
+        self.page_size = max(1, (screen_h - 118 - header_height) // row_height)
         self.offset = min(self.offset, ((len(members)-1)//self.page_size)*self.page_size)
         visible = members[self.offset:self.offset+self.page_size]
         total = self.roster.reported_count
@@ -524,6 +565,9 @@ class App:
         self.count.set(f"{self.call_name} • {label} • {self.offset+1} تا {self.offset+len(visible)}")
         tk.Label(self.overlay, text=label, bg=BG, fg=DIM, anchor="e", padx=10,
                  font=("Segoe UI", 9)).pack(fill="x", pady=(5, 3))
+        if self.hybrid:
+            self.voice_header = tk.Label(self.overlay, bg=BG, fg=DIM, anchor="e", padx=10, font=("Segoe UI", 9))
+            self.voice_header.pack(fill="x", pady=(0, 3))
         for member in visible:
             name = member.name if len(member.name) < 32 else member.name[:31] + "…"
             frame = tk.Frame(self.overlay, bg=CARD, height=row_height-3)
@@ -536,7 +580,7 @@ class App:
             tk.Label(frame, text=name, bg=CARD, fg=TEXT, anchor="e",
                      font=("Segoe UI", 10)).pack(side="right", fill="both", expand=True)
         x = screen_w - width - 16 if self.side.get() == "راست" else 16
-        height = 32 + len(visible) * row_height
+        height = header_height + len(visible) * row_height
         self.overlay.geometry(f"{width}x{height}+{x}+20")
         self.overlay.deiconify()
         self.overlay.lift()

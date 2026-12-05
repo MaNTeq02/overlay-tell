@@ -11,8 +11,15 @@ GRID = 6
 def portrait_signature(blob):
     with Image.open(io.BytesIO(blob)) as photo:
         square = ImageOps.fit(photo.convert("RGB"), (120, 120))
-        cells = square.crop((24, 24, 96, 96)).resize((GRID, GRID), Image.Resampling.BOX)
-    return tuple(channel for pixel in cells.getdata() for channel in pixel)
+        # Telegram shrinks the visible portrait while animating the halo.
+        # Compare several centered crops while keeping the same score gate.
+        signatures = []
+        for margin in (24, 17, 10):
+            cells = square.crop((margin, margin, 120-margin, 120-margin)).resize(
+                (GRID, GRID), Image.Resampling.BOX,
+            )
+            signatures.append(tuple(channel for pixel in cells.getdata() for channel in pixel))
+    return tuple(signatures)
 
 
 def distance(a, b):
@@ -58,7 +65,7 @@ def match_voice(member_ids, portraits, manual, rows):
     known = {peer: photo for peer, photo in portraits.items()
              if peer in member_ids and photo and peer not in manual}
     available = [i for i in range(len(rows)) if i not in reserved]
-    matrix = {i: [(distance(photo, rows[i]["rgb"]), peer) for peer, photo in known.items()]
+    matrix = {i: [(min(distance(variant,rows[i]["rgb"]) for variant in photo), peer) for peer, photo in known.items()]
               for i in available}
     row_choices = {i: confident_choice(column, 19, 7) for i, column in matrix.items()}
     for column, peer in enumerate(known):
@@ -78,7 +85,7 @@ def listen_to_capture(port, token, events, hybrid=True):
                 if reader.readline(16) != b"READY\n":
                     raise OSError("Startup handshake was not acknowledged")
                 ready = True
-                events.put(("launcher_ready", None))
+                events.put(("launcher_ready", stream if hybrid else None))
                 if hybrid:
                     stream.settimeout(None)
                     while line := reader.readline(256 * 1024):
