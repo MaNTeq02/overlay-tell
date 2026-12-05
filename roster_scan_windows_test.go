@@ -10,7 +10,7 @@ import (
 func TestRosterWheelRoutesToSelectedWindow(t *testing.T) {
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
-	h := testWindow(t, 0x90000000, 0, 380, 520)
+	h := testWindow(t, 0x90000100, 0, 380, 520)
 	priorSource, priorStream, priorRows := source, stream, displayed
 	defer func() { source, stream, displayed = priorSource, priorStream, priorRows }()
 	source = identity(h)
@@ -31,7 +31,7 @@ func TestRosterWheelRoutesToSelectedWindow(t *testing.T) {
 		t.Fatalf("cursor moved: %v -> %v", before, after)
 	}
 
-	cover := testWindow(t, 0x90000000, 8, 380, 520)
+	cover := testWindow(t, 0x90000100, 8, 380, 520)
 	if !sourceValid() || cover == 0 {
 		t.Fatal("test fixture not ready")
 	}
