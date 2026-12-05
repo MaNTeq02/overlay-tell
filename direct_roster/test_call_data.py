@@ -1,10 +1,11 @@
 import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, call, patch
 
-from telethon import functions, types
+from telethon import errors, functions, types
 
-from call_data import call_for, read_roster
+from call_data import call_for, read_groups, read_roster
 
 
 class MockTelegram:
@@ -22,6 +23,41 @@ def participant(peer, *, muted=False, left=False):
 
 
 class CallDataTest(unittest.IsolatedAsyncioTestCase):
+    async def test_group_discovery_waits_and_resumes_the_pending_page(self):
+        wait_initial = errors.FloodWaitError(request=None, capture=3)
+        wait_next_page = errors.FloodWaitError(request=None, capture=7)
+        now = datetime.now(timezone.utc)
+        chat = types.Chat(5, "Quiet group", types.ChatPhotoEmpty(), 2, now, 1)
+        channel = types.Channel(6, "Active group", types.ChatPhotoEmpty(), now, call_active=True)
+        replies = iter([
+            wait_initial,
+            SimpleNamespace(entity=chat, name=chat.title, id=-5),
+            wait_next_page,
+            SimpleNamespace(entity=channel, name=channel.title, id=-1000000000006),
+        ])
+
+        class DialogIterator:
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                reply = next(replies, None)
+                if reply is None:
+                    raise StopAsyncIteration
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
+
+        client = SimpleNamespace(iter_dialogs=DialogIterator)
+        waits = []
+        with patch("call_data.asyncio.sleep", new_callable=AsyncMock) as sleep:
+            groups = await read_groups(client, waits.append)
+        self.assertEqual(sleep.await_args_list, [call(3), call(7)])
+        self.assertEqual(waits, [3, 0, 7, 0])
+        self.assertEqual(groups, [
+            (True, channel.title, -1000000000006, channel), (False, chat.title, -5, chat),
+        ])
+
     async def test_pages_include_offscreen_users_and_distinct_peers(self):
         call = types.InputGroupCall(5, 7)
         first = SimpleNamespace(

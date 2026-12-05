@@ -1,6 +1,7 @@
+import asyncio
 from dataclasses import dataclass, field, replace
 
-from telethon import functions, types, utils
+from telethon import errors, functions, types, utils
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,26 @@ class Roster:
 
 def display_name(entity):
     return " ".join(utils.get_display_name(entity).split())
+
+
+async def read_groups(client, report_wait):
+    dialogs = aiter(client.iter_dialogs())
+    groups = []
+    while True:
+        try:
+            dialog = await anext(dialogs)
+        except StopAsyncIteration:
+            return sorted(groups, key=lambda group: (not group[0], group[1].casefold(), group[2]))
+        except (errors.FloodWaitError, errors.FloodPremiumWaitError) as exc:
+            seconds = max(1, exc.seconds)
+            report_wait(seconds)
+            await asyncio.sleep(seconds)
+            report_wait(0)
+            # Keep the same Telethon iterator so it retries the pending page.
+            continue
+        entity = dialog.entity
+        if isinstance(entity, (types.Channel, types.Chat)) and not entity.left:
+            groups.append((bool(entity.call_active), dialog.name, dialog.id, entity))
 
 
 async def call_for(client, entity):

@@ -17,7 +17,7 @@ from PIL import Image
 from python_socks import ProxyError, ProxyConnectionError, ProxyTimeoutError
 from telethon import TelegramClient, errors, events, types
 
-from call_data import LiveRoster, Member, Roster, call_for, read_roster
+from call_data import LiveRoster, Member, Roster, call_for, read_groups, read_roster
 from cards import KEY, IDLE, SPEAKING, SIZES, CompactCards
 from hybrid import decode_portrait, listen_to_capture, match_voice
 from network import default_route, failure_text
@@ -49,6 +49,7 @@ class TelegramSource:
         self.loop = asyncio.new_event_loop()
         self.client = None
         self.groups = []
+        self.group_task = None
         self.watch_task = None
         self.generation = 0
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
@@ -112,16 +113,26 @@ class TelegramSource:
         raise RuntimeError("زمان ورود با QR تمام شد.")
 
     async def refresh_groups(self):
-        if self.client is None or not await self.client.is_user_authorized():
+        if self.client is None or self.group_task is not None:
             return
-        groups = []
-        async for dialog in self.client.iter_dialogs():
-            entity = dialog.entity
-            if isinstance(entity, (types.Channel, types.Chat)) and not entity.left:
-                groups.append((bool(entity.call_active), dialog.name, dialog.id, entity))
-        self.groups = sorted(groups, key=lambda g: (not g[0], g[1].casefold(), g[2]))
-        self.events.put(("groups", [(peer, f"{'● ' if active else ''}{name}  ({peer})")
-                                   for active, name, peer, _ in self.groups]))
+        self.group_task = asyncio.current_task()
+        self.events.put(("groups_busy", True))
+
+        def report_wait(seconds):
+            notice = (f"تلگرام موقتاً فهرست را محدود کرد. تلاش دوباره پس از {seconds} ثانیه."
+                      if seconds else "در حال گرفتن فهرست گروه‌ها…")
+            self.events.put(("groups_note", notice))
+
+        try:
+            report_wait(0)
+            self.groups = await read_groups(self.client, report_wait)
+            self.events.put(("groups", [(peer, f"{'● ' if active else ''}{name}  ({peer})")
+                                       for active, name, peer, _ in self.groups]))
+        except (OSError, errors.RPCError) as exc:
+            self.events.put(("groups_note", f"فهرست گروه‌ها تازه نشد. {exc}"))
+        finally:
+            self.group_task = None
+            self.events.put(("groups_busy", False))
 
     async def select(self, peer_id):
         selected = next((group for group in self.groups if group[2] == peer_id), None)
@@ -231,6 +242,9 @@ class TelegramSource:
             client.remove_event_handler(on_participants, listener)
 
     async def shutdown(self):
+        if self.group_task:
+            self.group_task.cancel()
+            await asyncio.gather(self.group_task, return_exceptions=True)
         if self.watch_task:
             self.watch_task.cancel()
         if self.client:
@@ -270,6 +284,7 @@ class App:
         self.side = tk.StringVar(value="راست")
         self.size = tk.StringVar(value="کوچک")
         self.count = tk.StringVar()
+        self.groups_note = tk.StringVar()
         self.note = tk.StringVar(value="برای اتصال، API ID و API Hash برنامهٔ تلگرام خودت را وارد کن.")
         panel = ttk.Frame(root, padding=18)
         panel.pack(fill="both", expand=True)
@@ -292,8 +307,10 @@ class App:
         self.refresh_button = ttk.Button(panel, text="تازه‌سازی گروه‌ها", state="disabled",
                                          command=lambda: self.source.submit(self.source.refresh_groups()))
         self.refresh_button.grid(row=3, column=2, padx=(8, 0))
+        ttk.Label(panel, textvariable=self.groups_note, anchor="e", wraplength=500,
+                  justify="right").grid(row=4, column=0, columnspan=3, sticky="ew")
         bar = ttk.Frame(panel)
-        bar.grid(row=4, column=0, columnspan=3, sticky="ew", pady=12)
+        bar.grid(row=5, column=0, columnspan=3, sticky="ew", pady=12)
         ttk.Label(bar, text="جای نمایش").pack(side="right", padx=6)
         side = ttk.Combobox(bar, textvariable=self.side, values=("راست", "چپ"), state="readonly", width=6)
         side.pack(side="right")
@@ -304,20 +321,20 @@ class App:
         size.bind("<<ComboboxSelected>>", lambda _: self.draw())
         ttk.Button(bar, text="صفحهٔ بعد", command=lambda: self.page(1)).pack(side="left")
         ttk.Button(bar, text="صفحهٔ قبل", command=lambda: self.page(-1)).pack(side="left", padx=6)
-        ttk.Label(panel, textvariable=self.count, anchor="e").grid(row=5, column=0, columnspan=3, sticky="ew")
+        ttk.Label(panel, textvariable=self.count, anchor="e").grid(row=6, column=0, columnspan=3, sticky="ew")
         ttk.Label(panel, textvariable=self.note, wraplength=500, justify="right", anchor="e").grid(
-            row=6, column=0, columnspan=3, sticky="ew", pady=4,
+            row=7, column=0, columnspan=3, sticky="ew", pady=4,
         )
         if self.hybrid:
             self.manual_ids = []
             self.manual_choices = ttk.Combobox(panel, state="readonly", width=39)
-            self.manual_choices.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-            ttk.Button(panel, text="تطبیق دستی", command=self.arm_manual).grid(row=7, column=2, padx=(8, 0))
+            self.manual_choices.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+            ttk.Button(panel, text="تطبیق دستی", command=self.arm_manual).grid(row=8, column=2, padx=(8, 0))
             self.capture_button = ttk.Button(panel, text="انتخاب پنجرهٔ تماس (۴ ثانیه)",
                                              command=self.request_capture, state="disabled")
-            self.capture_button.grid(row=8, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+            self.capture_button.grid(row=9, column=0, columnspan=3, sticky="ew", pady=(6, 0))
             ttk.Label(panel, textvariable=self.voice_note, wraplength=500, justify="right",
-                      anchor="e").grid(row=9, column=0, columnspan=3, sticky="ew", pady=6)
+                      anchor="e").grid(row=10, column=0, columnspan=3, sticky="ew", pady=6)
         self.overlay = tk.Toplevel(root)
         self.overlay.withdraw()
         self.overlay.overrideredirect(True)
@@ -493,12 +510,19 @@ class App:
                 elif kind == "connected":
                     self.close_qr()
                     self.api_hash.delete(0, "end")
-                    self.refresh_button.state(["!disabled"])
-                    self.note.set("حساب وصل شد. یک گروه یا کانال را انتخاب کن.")
+                    self.note.set("")
+                elif kind == "groups_busy":
+                    self.refresh_button.state(["disabled" if data else "!disabled"])
+                elif kind == "groups_note":
+                    self.groups_note.set(data)
                 elif kind == "groups":
                     self.group_ids = [peer for peer, _ in data]
                     self.groups["values"] = [label for _, label in data]
-                    self.groups.set("")
+                    if self.selected_group in self.group_ids:
+                        self.groups.current(self.group_ids.index(self.selected_group))
+                    else:
+                        self.groups.set("")
+                    self.groups_note.set("گروه تماس را انتخاب کن." if data else "گروهی برای نمایش پیدا نشد.")
                 elif kind == "note":
                     generation, notice = data
                     if generation >= self.generation:
