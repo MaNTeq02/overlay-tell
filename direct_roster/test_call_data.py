@@ -1,0 +1,75 @@
+import unittest
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from telethon import functions, types
+
+from call_data import call_for, read_roster
+
+
+class MockTelegram:
+    def __init__(self, pages):
+        self.pages = iter(pages)
+        self.requests = []
+
+    async def __call__(self, request):
+        self.requests.append(request)
+        return next(self.pages)
+
+
+def participant(peer, *, muted=False, left=False):
+    return types.GroupCallParticipant(peer, datetime.now(timezone.utc), 0, muted=muted, left=left)
+
+
+class CallDataTest(unittest.IsolatedAsyncioTestCase):
+    async def test_pages_include_offscreen_users_and_distinct_peers(self):
+        call = types.InputGroupCall(5, 7)
+        first = SimpleNamespace(
+            call=types.GroupCall(5, 7, 4, 30, 1),
+            users=[types.User(11, first_name="آرمان"), types.User(12, first_name="آرمان")],
+            chats=[],
+            participants=[participant(types.PeerUser(11), muted=True),
+                          participant(types.PeerUser(12)),
+                          participant(types.PeerUser(13))],
+            participants_next_offset="telegram-cursor",
+        )
+        second = SimpleNamespace(
+            users=[types.User(14, first_name="نیکا")],
+            chats=[types.Chat(11, "کانال تماس", types.ChatPhotoEmpty(),
+                              20, datetime.now(timezone.utc), 1)],
+            participants=[participant(types.PeerUser(13), left=True),
+                          participant(types.PeerUser(11)),
+                          participant(types.PeerUser(14)),
+                          participant(types.PeerChat(11))],
+            next_offset="",
+            count=4,
+        )
+        client = MockTelegram([first, second])
+        roster = await read_roster(client, call)
+        self.assertEqual(len(roster.members), 4)
+        self.assertEqual([(m.peer_id, m.name, m.muted) for m in roster.members],
+                         [(11, "آرمان", False), (12, "آرمان", False),
+                          (14, "نیکا", False), (-11, "کانال تماس", False)])
+        self.assertFalse(roster.incomplete)
+        self.assertIsInstance(client.requests[0], functions.phone.GetGroupCallRequest)
+        self.assertIsInstance(client.requests[1], functions.phone.GetGroupParticipantsRequest)
+        self.assertEqual(client.requests[1].offset, "telegram-cursor")
+
+    async def test_hidden_listeners_and_repeated_cursor(self):
+        call = types.InputGroupCall(5, 7)
+        head = SimpleNamespace(
+            call=types.GroupCall(5, 7, 10, 30, 1, listeners_hidden=True),
+            users=[], chats=[], participants=[], participants_next_offset="repeat",
+        )
+        continuation = SimpleNamespace(users=[], chats=[], participants=[], count=10, next_offset="repeat")
+        client = MockTelegram([head, continuation])
+        roster = await read_roster(client, call)
+        self.assertTrue(roster.listeners_hidden and roster.incomplete)
+        self.assertEqual(len(client.requests), 2)
+
+    async def test_group_call_discovery(self):
+        call = types.InputGroupCall(5, 7)
+        channel = types.Channel(3, "Group", types.ChatPhotoEmpty(), datetime.now(timezone.utc), access_hash=9)
+        client = MockTelegram([SimpleNamespace(full_chat=SimpleNamespace(call=call))])
+        self.assertEqual(await call_for(client, channel), call)
+        self.assertIsInstance(client.requests[0], functions.channels.GetFullChannelRequest)

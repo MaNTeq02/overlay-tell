@@ -1,0 +1,45 @@
+name: Direct Telegram roster
+on:
+  push:
+    branches: [main]
+    paths: ['direct_roster/**', '.github/workflows/direct-roster.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            arch: x64
+            executable: TelegramRosterAPI
+          - os: windows-11-arm
+            arch: arm64
+            executable: TelegramRosterAPI-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch }}
+      - run: python -m pip install -r direct_roster/requirements.txt pyinstaller==6.22.3
+      - run: python -m unittest discover -s direct_roster -v
+      - run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name ${{ matrix.executable }} direct_roster/main.py
+      - name: Smoke test the packaged overlay
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath "./dist/${{ matrix.executable }}.exe" -ArgumentList "--self-test" -PassThru
+          if (-not $app.WaitForExit(60000)) {
+            $app.Kill()
+            throw "Packaged roster did not exit"
+          }
+          if ($app.ExitCode -ne 0) { throw "Roster smoke test exited with code $($app.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.executable }}
+          path: dist/${{ matrix.executable }}.exe
+          if-no-files-found: error
