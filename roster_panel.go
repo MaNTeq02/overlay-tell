@@ -101,3 +101,76 @@ func (v *voiceDetector) panelMembers(f callFrame, columns [9]micColumn, top int,
 	slices.SortFunc(rows, func(a, b participant) int { return a.centerY - b.centerY })
 	return rows
 }
+
+// Only persist rows in a recognized roster with the toolbar visible.
+// In particular, the text and avatars behind an in-call dialog are not
+// samples from the same surface, even when the side gutters survive.
+func (f callFrame) rowsForSnapshot(rows []participant, col micColumn) []participant {
+	if len(rows) == 0 {
+		return nil
+	}
+	top, ok := f.rosterPanelTop(col.unit)
+	if !ok {
+		return nil
+	}
+	controls, ok := f.controls(col.unit)
+	if !ok {
+		return nil
+	}
+	s := func(n int) int { return scaled(n, col.unit) }
+	// Use the microphone scan as independent evidence before trusting
+	// a row recovered by the live overlay's more permissive fallback.
+	mics := f.scanColumn(col, top, true, true)
+	var result []participant
+	for _, row := range rows {
+		if row.avatar.Min.Y < top || row.avatar.Max.Y > controls.leave.Min.Y ||
+			row.name.Dx() > f.size.X-s(122) ||
+			!slices.ContainsFunc(mics, func(p participant) bool { return abs(p.centerY-row.centerY) <= s(3) }) {
+			continue
+		}
+		// The strip just above the name is blank across a roster row.
+		// A popup paints its own field there, often with different colour
+		// from the gutters. Check several lines to allow accidental glyphs.
+		lines := 0
+		for _, offset := range []int{19, 21, 23} {
+			y := row.centerY - s(offset)
+			if y < top {
+				continue
+			}
+			reference := f.at(f.size.X-s(24), y)
+			if distance(reference, f.at(s(24), y)) > 12 {
+				continue
+			}
+			same := 0
+			for i := 1; i <= 7; i++ {
+				if distance(reference, f.at(f.size.X*i/8, y)) <= 16 {
+					same++
+				}
+			}
+			if same >= 6 {
+				lines++
+			}
+		}
+		if lines < 2 {
+			continue
+		}
+		body := 0
+		for _, offset := range []int{9, 14, 17} {
+			y := row.centerY - s(offset)
+			reference := f.at(f.size.X-s(24), y)
+			background := 0
+			for x := 1; x <= 12; x++ {
+				if distance(reference, f.at(s(75)+x*(f.size.X-s(150))/13, y)) <= 18 {
+					background++
+				}
+			}
+			if background >= 6 {
+				body++
+			}
+		}
+		if body >= 2 {
+			result = append(result, row)
+		}
+	}
+	return result
+}

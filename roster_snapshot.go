@@ -3,44 +3,82 @@ package main
 import (
 	"image"
 	"math/bits"
-	"slices"
 	"time"
 )
 
 type rosterIdentity struct {
-	photo, name uint64
-	nameWidth   int
+	photo     uint64
+	name      [64]uint8
+	nameWidth int
 }
 
 func rosterKey(f callFrame, p participant) rosterIdentity {
 	var key rosterIdentity
-	inkThreshold := 30
+	threshold := 30
 	if p.faded {
-		inkThreshold = 16
+		threshold = 16
 	}
+	// Ignore the animated border. Sample the center with short averages
+	// so a one-pixel change in the microphone bounds cannot shift the hash.
 	for y := 0; y < 8; y++ {
-		v := (float64(y) + 0.5) / 8
+		v := 0.21 + (float64(y)+0.5)*0.58/8
 		for x := 0; x < 8; x++ {
-			u := (float64(x) + 0.5) / 9
-			a, b := f.sample(p.avatar, u, v), f.sample(p.avatar, u+1.0/9, v)
-			key.photo <<= 1
-			if int(a.R)+int(a.G)+int(a.B) > int(b.R)+int(b.G)+int(b.B) {
-				key.photo |= 1
+			u := 0.21 + (float64(x)+0.5)*0.58/9
+			level := func(x float64) int {
+				total := 0
+				for _, dy := range []float64{-0.035, 0, 0.035} {
+					c := f.sample(p.avatar, x, v+dy)
+					total += int(c.R) + int(c.G) + int(c.B)
+				}
+				return total
 			}
-			key.name <<= 1
-			c := f.sample(p.name, (float64(x)+0.5)/8, v)
-			if distance(c, p.background) > inkThreshold {
-				key.name |= 1
+			key.photo <<= 1
+			if level(u) > level(u+0.58/9) {
+				key.photo |= 1
 			}
 		}
 	}
+	// Integrate glyph coverage, so tiny text or a changed crop boundary
+	// cannot alias into a completely different pattern.
+	var ink, area [64]int
+	for y := p.name.Min.Y; y < p.name.Max.Y; y++ {
+		row := 8 * ((y - p.name.Min.Y) * 8 / p.name.Dy())
+		for x := p.name.Min.X; x < p.name.Max.X; x++ {
+			i := row + (x-p.name.Min.X)*8/p.name.Dx()
+			area[i]++
+			if distance(f.at(x, y), p.background) > threshold {
+				ink[i]++
+			}
+		}
+	}
+	for i, n := range area {
+		if n > 0 {
+			key.name[i] = uint8(16 * ink[i] / n)
+		}
+	}
+
 	key.nameWidth = scaled(p.name.Dx(), 1/p.unit)
 	return key
 }
 
+// Match the best candidate using both regions. Tolerate a wider text crop
+// only when the central portrait and the name strokes both agree.
+func (k rosterIdentity) match(other rosterIdentity) (int, bool) {
+	width := abs(k.nameWidth - other.nameWidth)
+	name := 0
+	for i, n := range k.name {
+		name += abs(int(n) - int(other.name[i]))
+	}
+	photo := bits.OnesCount64(k.photo ^ other.photo)
+	ok := (width <= 6 && name <= 170 && photo <= 20) ||
+		(width <= 5 && name <= 75 && photo <= 30) ||
+		(width <= min(15, 6+min(k.nameWidth, other.nameWidth)/8) && name <= 200 && photo <= 9)
+	return width*4 + name/2 + photo*2, ok
+}
+
 func (k rosterIdentity) similar(other rosterIdentity) bool {
-	return abs(k.nameWidth-other.nameWidth) <= 5 && bits.OnesCount64(k.name^other.name) <= 14 &&
-		bits.OnesCount64(k.photo^other.photo) <= 10
+	_, ok := k.match(other)
+	return ok
 }
 
 type savedMember struct {
@@ -150,16 +188,34 @@ func (s *rosterScan) advance(now time.Time, f callFrame, rows []participant) (wh
 }
 
 func collectMembers(members []savedMember, frame callFrame, rows []participant) []savedMember {
+	keys := make([]rosterIdentity, len(members))
+	for i, member := range members {
+		keys[i] = member.key
+	}
+	used := make([]bool, len(keys))
 	for _, row := range rows {
 		key := rosterKey(frame, row)
-		index := slices.IndexFunc(members, func(member savedMember) bool { return key.similar(member.key) })
+		index := bestRosterMatch(key, keys, used)
 		if index < 0 {
 			members = append(members, saveMember(frame, row, key))
-		} else if members[index].row.faded && !row.faded {
+			continue
+		}
+		used[index] = true
+		if members[index].row.faded && !row.faded {
 			members[index] = saveMember(frame, row, key)
 		}
 	}
 	return members
+}
+
+func bestRosterMatch(key rosterIdentity, candidates []rosterIdentity, used []bool) int {
+	index, best := -1, 512
+	for i, candidate := range candidates {
+		if score, ok := key.match(candidate); !used[i] && ok && score < best {
+			index, best = i, score
+		}
+	}
+	return index
 }
 
 // Append only the selected snapshot page to the current capture. The
@@ -189,9 +245,11 @@ func (s *rosterSnapshot) page(f callFrame, live []participant, size int) (callFr
 	copyFrame(atlas, f, image.Rectangle{Max: f.size}, image.Point{})
 	out := make([]participant, 0, len(selected))
 	y := f.size.Y
+	used := make([]bool, len(keys))
 	for _, m := range selected {
-		j := slices.IndexFunc(keys, func(k rosterIdentity) bool { return k.similar(m.key) })
+		j := bestRosterMatch(m.key, keys, used)
 		if j >= 0 {
+			used[j] = true
 			out = append(out, live[j])
 			continue
 		}

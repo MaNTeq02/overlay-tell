@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"slices"
 	"time"
 	"unsafe"
 )
@@ -25,6 +24,15 @@ func startRosterScan() {
 		status("اول پنجرهٔ تماس و فهرست اعضا را انتخاب کن.")
 		return
 	}
+	frame := callFrame{stream.pixels, stream.size}
+	rows := frame.rowsForSnapshot(displayed, detector.column)
+	snapshot.members = nil
+	snapshot.offset = 0
+	if len(rows) == 0 {
+		redrawLast()
+		status("برای خواندن اعضا، فهرست تماس را باز کن و پنجره‌های روی آن را ببند.")
+		return
+	}
 	// Qt dispatches wheel events using the window under those screen
 	// coordinates. Bring the call forward for this explicitly started scan.
 	if background.active {
@@ -32,24 +40,13 @@ func startRosterScan() {
 	}
 	user32.NewProc("SetForegroundWindow").Call(source.handle)
 	now := time.Now()
-	snapshot.scanner = rosterScan{phase: 1, until: now.Add(rosterObservationTimeout), next: now.Add(400 * time.Millisecond)}
+	snapshot.scanner = rosterScan{phase: 1, until: now.Add(rosterObservationTimeout), next: now.Add(400 * time.Millisecond), found: collectMembers(nil, frame, rows)}
 	setText(scanRosterButton, "توقف خواندن فهرست")
 	rosterStatus()
 }
 
 func finishRosterScan(complete bool) {
-	if complete {
-		snapshot.members = snapshot.scanner.found
-	} else {
-		for _, member := range snapshot.scanner.found {
-			if !slices.ContainsFunc(snapshot.members, func(previous savedMember) bool { return member.key.similar(previous.key) }) {
-				snapshot.members = append(snapshot.members, member)
-			}
-		}
-		if stream != nil && gotFrame {
-			snapshot.members = collectMembers(snapshot.members, callFrame{stream.pixels, stream.size}, displayed)
-		}
-	}
+	snapshot.members = snapshot.scanner.found
 	snapshot.complete = complete
 	snapshot.offset = 0
 	snapshot.scanner = rosterScan{}
@@ -78,7 +75,12 @@ func tickRosterScan(now time.Time) {
 	if snapshot.scanner.phase == 0 || stream == nil || !gotFrame {
 		return
 	}
-	wheel, done := snapshot.scanner.advance(now, callFrame{stream.pixels, stream.size}, displayed)
+	if now.Before(snapshot.scanner.next) {
+		return
+	}
+	frame := callFrame{stream.pixels, stream.size}
+	rows := frame.rowsForSnapshot(displayed, detector.column)
+	wheel, done := snapshot.scanner.advance(now, frame, rows)
 	if done {
 		finishRosterScan(snapshot.scanner.phase == 4 && snapshot.scanner.movedDown)
 		return
@@ -86,15 +88,15 @@ func tickRosterScan(now time.Time) {
 	if wheel == 0 {
 		return
 	}
-	if !postRosterWheel(wheel) {
+	if !postRosterWheel(wheel, rows[len(rows)/2]) {
 		finishRosterScan(false)
 	}
 }
 
 // Send the wheel directly to the selected call HWND over a verified member
 // row, without moving the pointer or scrolling the active game.
-func postRosterWheel(delta int16) bool {
-	if !sourceValid() || len(displayed) == 0 {
+func postRosterWheel(delta int16, p participant) bool {
+	if !sourceValid() {
 		return false
 	}
 	var r rect
@@ -104,7 +106,6 @@ func postRosterWheel(delta int16) bool {
 			return false
 		}
 	}
-	p := displayed[len(displayed)/2]
 	x := r.left + int32((p.avatar.Min.X+p.avatar.Max.X)/2)*(r.right-r.left)/int32(stream.size.X)
 	y := r.top + int32(p.centerY)*(r.bottom-r.top)/int32(stream.size.Y)
 	packed := uintptr(uint32(x)) | uintptr(uint32(y))<<32

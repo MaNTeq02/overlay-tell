@@ -306,9 +306,6 @@ func tick() {
 		frame.trimCoveredNames(displayed, messages)
 	}
 	tickRosterScan(now)
-	if snapshot.scanner.phase == 0 && len(snapshot.members) > 0 {
-		snapshot.members = collectMembers(snapshot.members, frame, displayed)
-	}
 	if len(displayed) == 0 && len(messages) == 0 && len(snapshot.members) == 0 {
 		hideBadge()
 		status("منتظر فهرست اعضای تماس…")
@@ -370,6 +367,7 @@ func showBadge(frame callFrame, people []participant) bool {
 	margin := 16 * target.dpi / 96
 	layout := badgeLayout{target.dpi * prefs.Percent / 100, target.area.Dx() - 2*margin, target.area.Dy() - 2*margin, prefs.Left, layoutUnit}
 	if len(snapshot.members) > 0 {
+		people = frame.rowsForSnapshot(people, detector.column)
 		frame, people = snapshot.page(frame, people, rosterPageCapacity(layout.dpi, layout.height, len(messages) > 0))
 	}
 	img, changed := gameView.renderer.render(frame, people, messages, layout)
