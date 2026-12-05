@@ -10,7 +10,8 @@ import (
 func TestRosterWheelRoutesToSelectedWindow(t *testing.T) {
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
-	h := testWindow(t, 0x90000100, 0, 380, 520)
+	h := gameTestWindow(t, "OverlayRosterWheelSource", defWindowProc.Addr(), 0)
+	setWindowPos.Call(h, ^uintptr(0), 50, 50, 380, 520, 0x0050) // topmost, show, no activate
 	priorSource, priorStream, priorRows := source, stream, displayed
 	defer func() { source, stream, displayed = priorSource, priorStream, priorRows }()
 	source = identity(h)
@@ -18,9 +19,7 @@ func TestRosterWheelRoutesToSelectedWindow(t *testing.T) {
 	displayed = []participant{{avatar: image.Rect(25, 63, 65, 103), centerY: 83}}
 	var before, after point
 	user32.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&before)))
-	if !postRosterWheel(-40) {
-		t.Fatal("could not route wheel to roster")
-	}
+	spinDesktop(t, func() bool { return postRosterWheel(-40) })
 	var posted message
 	ok, _, _ := user32.NewProc("PeekMessageW").Call(uintptr(unsafe.Pointer(&posted)), h, 0x020A, 0x020A, 1)
 	if ok == 0 || int16(posted.wParam>>16) != -40 {
@@ -31,7 +30,12 @@ func TestRosterWheelRoutesToSelectedWindow(t *testing.T) {
 		t.Fatalf("cursor moved: %v -> %v", before, after)
 	}
 
-	cover := testWindow(t, 0x90000100, 8, 380, 520)
+	cover := gameTestWindow(t, "OverlayRosterWheelCover", defWindowProc.Addr(), 0)
+	setWindowPos.Call(cover, ^uintptr(0), 50, 50, 380, 520, 0x0050)
+	spinDesktop(t, func() bool {
+		w, _, _ := user32.NewProc("WindowFromPoint").Call(95 | 133<<32)
+		return w == cover
+	})
 	if !sourceValid() || cover == 0 {
 		t.Fatal("test fixture not ready")
 	}
