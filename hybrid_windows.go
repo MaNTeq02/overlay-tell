@@ -2,16 +2,39 @@ package main
 
 import (
 	"image"
+	"time"
 	"unsafe"
 )
 
 const hybridRosterID = 129
+const wmHybridSelect = wmRosterAPIProgress + 1
 const hybridPickHotkey = 4
 const hybridRosterLabel = "حالت ترکیبی (فهرست API + تشخیص صحبت)"
 
 var hybridButton uintptr
 var hybridBridge *voiceBridge
 var hybridEpoch uint64
+
+func activateHybrid(bridge *voiceBridge) {
+	hybridBridge = bridge
+	snapshot.scanner = rosterScan{}
+	setText(scanRosterButton, "خواندن همهٔ اعضا")
+	user32.NewProc("EnableWindow").Call(scanRosterButton, 0)
+	hideBadge()
+	if stream != nil && gotFrame {
+		publishVoice(callFrame{pixels: stream.pixels, size: stream.size}, displayed)
+	}
+	status("همان گروه را در فهرست API و پنجرهٔ تماس تلگرام انتخاب کن.")
+}
+
+func chooseHybridCall() {
+	if hybridBridge == nil {
+		return
+	}
+	background.leave(true)
+	stop("۴ ثانیه فرصت داری ماوس را روی عکس یکی از اعضای تماس بگذاری.")
+	deadline = time.Now().Add(4 * time.Second)
+}
 
 func publishVoice(frame callFrame, rows []participant) {
 	if hybridBridge == nil {

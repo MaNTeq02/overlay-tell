@@ -11,7 +11,8 @@ import (
 )
 
 func TestHybridVoiceBridgeKeepsLatestFrameAndAuthenticates(t *testing.T) {
-	bridge, err := startVoiceBridge()
+	selected := make(chan struct{}, 2)
+	bridge, err := startVoiceBridge(func() { selected <- struct{}{} })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +30,7 @@ func TestHybridVoiceBridgeKeepsLatestFrameAndAuthenticates(t *testing.T) {
 	// An unrelated local client cannot see participant signals.
 	unauthorized := open()
 	fmt.Fprintln(unauthorized, "wrong-token")
+	fmt.Fprintln(unauthorized, "SELECT")
 	var probe [1]byte
 	if n, err := unauthorized.Read(probe[:]); n != 0 || err == nil {
 		t.Fatal("unauthenticated client received a frame")
@@ -54,6 +56,17 @@ func TestHybridVoiceBridgeKeepsLatestFrameAndAuthenticates(t *testing.T) {
 	case <-bridge.ready:
 	case <-time.After(time.Second):
 		t.Fatal("readiness was not reported")
+	}
+	fmt.Fprintln(conn, "SELECT")
+	select {
+	case <-selected:
+	case <-time.After(time.Second):
+		t.Fatal("authenticated selection request was not delivered")
+	}
+	select {
+	case <-selected:
+		t.Fatal("unexpected second request")
+	default:
 	}
 	decode := json.NewDecoder(reader)
 	var frame voiceFrame

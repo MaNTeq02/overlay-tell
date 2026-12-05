@@ -58,7 +58,7 @@ func openRosterAPI(hybrid bool) {
 			return
 		}
 		progress(rosterWaiting)
-		bridge, exited, err := startRosterAPI(path, hybrid)
+		bridge, exited, err := startRosterAPI(path, hybrid, hwnd)
 		if err != nil {
 			post(rosterAPIEvent{err: err})
 			return
@@ -126,8 +126,12 @@ func prepareRosterAPI(progress func(uintptr)) (string, error) {
 	return path, nil
 }
 
-func startRosterAPI(path string, hybrid bool) (*voiceBridge, <-chan error, error) {
-	bridge, err := startVoiceBridge()
+func startRosterAPI(path string, hybrid bool, hwnd uintptr) (*voiceBridge, <-chan error, error) {
+	var requestSelect func()
+	if hybrid {
+		requestSelect = func() { postFrame.Call(hwnd, wmHybridSelect, 0, 0) }
+	}
+	bridge, err := startVoiceBridge(requestSelect)
 	if err != nil {
 		return nil, nil, err
 	}

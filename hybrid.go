@@ -60,7 +60,7 @@ type voiceBridge struct {
 	latest      voiceFrame // mutated only by the Windows UI thread
 }
 
-func startVoiceBridge() (*voiceBridge, error) {
+func startVoiceBridge(requestSelect func()) (*voiceBridge, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -73,11 +73,11 @@ func startVoiceBridge() (*voiceBridge, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 	b := &voiceBridge{port: port, token: hex.EncodeToString(secret[:]), cancel: cancel, queue: make(chan voiceFrame, 1), ready: make(chan struct{})}
-	go b.serve(ctx, listener)
+	go b.serve(ctx, listener, requestSelect)
 	return b, nil
 }
 
-func (b *voiceBridge) serve(ctx context.Context, listener net.Listener) {
+func (b *voiceBridge) serve(ctx context.Context, listener net.Listener, requestSelect func()) {
 	defer listener.Close()
 	unblock := context.AfterFunc(ctx, func() { listener.Close() })
 	defer unblock()
@@ -86,17 +86,18 @@ func (b *voiceBridge) serve(ctx context.Context, listener net.Listener) {
 		if err != nil {
 			return
 		}
-		b.send(ctx, conn)
+		b.send(ctx, conn, requestSelect)
 	}
 }
 
-func (b *voiceBridge) send(ctx context.Context, conn net.Conn) {
+func (b *voiceBridge) send(ctx context.Context, conn net.Conn, requestSelect func()) {
 	defer conn.Close()
 	unblock := context.AfterFunc(ctx, func() { conn.Close() })
 	defer unblock()
 	conn.SetReadDeadline(time.Now().Add(4 * time.Second))
-	line, err := bufio.NewReader(io.LimitReader(conn, 128)).ReadString('\n')
-	if err != nil || subtle.ConstantTimeCompare([]byte(line), []byte(b.token+"\n")) != 1 {
+	reader := bufio.NewReaderSize(conn, 128)
+	line, err := reader.ReadSlice('\n')
+	if err != nil || subtle.ConstantTimeCompare(line, []byte(b.token+"\n")) != 1 {
 		return
 	}
 	conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
@@ -108,10 +109,26 @@ func (b *voiceBridge) send(ctx context.Context, conn net.Conn) {
 	default:
 		close(b.ready)
 	}
+	conn.SetReadDeadline(time.Time{})
+	disconnected := make(chan struct{})
+	go func() {
+		defer close(disconnected)
+		for {
+			line, err := reader.ReadSlice('\n')
+			if err != nil {
+				return
+			}
+			if requestSelect != nil && string(line) == "SELECT\n" {
+				requestSelect()
+			}
+		}
+	}()
 	encoder := json.NewEncoder(conn)
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-disconnected:
 			return
 		case frame := <-b.queue:
 			conn.SetWriteDeadline(time.Now().Add(2 * time.Second))

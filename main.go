@@ -402,6 +402,9 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 	case wmGameChanged, 0x007e, 0x001a, 0x02e0: // foreground, display, work area or DPI change
 		updateGameView(time.Now(), true)
 		return 0
+	case wmHybridSelect:
+		chooseHybridCall()
+		return 0
 	case wmRosterAPIProgress:
 		switch w {
 		case rosterWaiting:
@@ -430,12 +433,11 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 				updateDialog(hwnd, "اجرای فهرست مستقیم با خطا روبه‌رو شد.\n"+event.err.Error())
 			} else if !event.finished {
 				setText(rosterAPIChosen, "پنجرهٔ فهرست باز است")
-				stop("فهرست مستقیم باز شد. گروه تماس را در آن انتخاب کن.")
-				hybridBridge = event.bridge
-				if hybridBridge != nil {
+				if event.bridge != nil {
 					setText(hybridButton, "حالت ترکیبی باز است")
-					user32.NewProc("EnableWindow").Call(scanRosterButton, 0)
-					status("همان گروه را در فهرست API و پنجرهٔ تماس تلگرام انتخاب کن.")
+					activateHybrid(event.bridge)
+				} else {
+					stop("فهرست مستقیم باز شد. گروه تماس را در آن انتخاب کن.")
 				}
 			}
 		default:
