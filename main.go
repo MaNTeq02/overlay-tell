@@ -410,6 +410,13 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		default:
 		}
 		return 0
+	case wmUpdateProgress:
+		if w < 100 {
+			setText(updateButton, fmt.Sprintf("در حال دانلود… %d%%", w))
+		} else {
+			setText(updateButton, "در حال بررسی فایل…")
+		}
+		return 0
 	case wmUpdateReady:
 		var result updateStatus
 		select {

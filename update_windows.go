@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	updateID      = 125
-	wmUpdateReady = wmGameChanged + 1
-	updatePrefix  = ".telegram-overlay-update-"
+	updateID         = 125
+	wmUpdateReady    = wmGameChanged + 1
+	wmUpdateProgress = wmRosterAPILaunched + 1
+	updatePrefix     = ".telegram-overlay-update-"
 )
 
 var (
@@ -36,9 +37,11 @@ func startUpdate() {
 	setText(updateButton, "در حال بررسی نسخه…")
 	hwnd := mainWindow
 	go func() {
-		result, err := prepareUpdate()
+		result, err := prepareUpdate(func(percent int64) {
+			postFrame.Call(hwnd, wmUpdateProgress, uintptr(percent), 0)
+		})
 		if err != nil {
-			result.label = "خطا در به‌روزرسانی"
+			result.label = "تلاش دوباره برای آپدیت"
 		}
 		updateResult <- result
 		postFrame.Call(hwnd, wmUpdateReady, 0, 0)
@@ -48,8 +51,8 @@ func startUpdate() {
 	}()
 }
 
-func prepareUpdate() (updateStatus, error) {
-	client := &http.Client{Timeout: 45 * time.Second}
+func prepareUpdate(progress func(int64)) (updateStatus, error) {
+	client := &http.Client{Timeout: 30 * time.Second}
 	filename := "TelegramCallOverlay.exe"
 	if runtime.GOARCH == "arm64" {
 		filename = "TelegramCallOverlay-arm64.exe"
@@ -77,7 +80,14 @@ func prepareUpdate() (updateStatus, error) {
 		}
 	}()
 	payload := filepath.Join(dir, "new.exe")
-	if err = asset.download(client, payload); err != nil {
+	lastPercent := int64(-1)
+	if err = asset.downloadProgress(client, payload, func(received int64) {
+		percent := min(100, 100*received/asset.Size)
+		if percent != lastPercent {
+			lastPercent = percent
+			progress(percent)
+		}
+	}, 60*time.Second); err != nil {
 		return updateStatus{}, err
 	}
 
