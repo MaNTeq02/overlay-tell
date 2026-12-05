@@ -166,7 +166,7 @@ func (f callFrame) rowsForSnapshot(rows []participant, col micColumn) []particip
 	if !ok {
 		return nil
 	}
-	controls, ok := f.controls(col.unit)
+	footer, ok := f.rosterFooterTop(col.unit)
 	if !ok {
 		return nil
 	}
@@ -176,7 +176,7 @@ func (f callFrame) rowsForSnapshot(rows []participant, col micColumn) []particip
 	mics := f.scanColumn(col, top, true, true)
 	var result []participant
 	for _, row := range rows {
-		if row.avatar.Min.Y < top || row.avatar.Max.Y > controls.leave.Min.Y ||
+		if row.avatar.Min.Y < top || row.avatar.Max.Y > footer ||
 			row.name.Dx() > f.size.X-s(122) ||
 			!slices.ContainsFunc(mics, func(p participant) bool { return abs(p.centerY-row.centerY) <= s(3) }) {
 			continue
@@ -226,4 +226,42 @@ func (f callFrame) rowsForSnapshot(rows []participant, col micColumn) []particip
 		}
 	}
 	return result
+}
+
+// Capture-only verification also accepts a recolored toolbar. Require the
+// round buttons on both sides and another in the same row. The emoji picker
+// still uses the stricter red control before it sends any click.
+func (f callFrame) rosterFooterTop(unit float64) (int, bool) {
+	if controls, ok := f.controls(unit); ok {
+		return controls.leave.Min.Y, true
+	}
+	s := func(n int) int { return scaled(n, unit) }
+	center := f.size.X / 2
+	for cy := f.size.Y - s(70); cy >= max(s(30), f.size.Y-s(155)); cy -= max(1, s(2)) {
+		round := func(cx int) bool {
+			if cx < s(27) || cx+s(27) >= f.size.X {
+				return false
+			}
+			color := f.at(cx, cy-s(14))
+			edges := 0
+			for _, d := range []image.Point{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}} {
+				in, out := s(15), s(27)
+				if d.X != 0 && d.Y != 0 {
+					in, out = s(11), s(19)
+				}
+				inside, outside := f.at(cx+in*d.X, cy+in*d.Y), f.at(cx+out*d.X, cy+out*d.Y)
+				if distance(inside, color) <= 25 && distance(inside, outside) >= 12 {
+					edges++
+				}
+			}
+			return edges >= 6
+		}
+		for _, offset := range []int{150, 122, 105, 90} {
+			dx := s(offset)
+			if round(center-dx) && round(center+dx) && (round(center) || round(center+dx/2)) {
+				return cy - s(22), true
+			}
+		}
+	}
+	return 0, false
 }

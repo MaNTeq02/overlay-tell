@@ -35,7 +35,13 @@ func TestCenteredRosterInWideCall(t *testing.T) {
 					copyFrame(f, src, section.source, image.Pt(section.source.Min.X+section.dx*scale, (cy-23)*scale))
 				}
 			}
-			circle(f, 630*scale, 665*scale, 22*scale, color.NRGBA{132, 60, 67, 255})
+			if rtl {
+				for _, x := range []int{330, 405, 480, 555, 630} {
+					circle(f, x*scale, 665*scale, 22*scale, color.NRGBA{35, 70, 95, 255})
+				}
+			} else {
+				circle(f, 630*scale, 665*scale, 22*scale, color.NRGBA{132, 60, 67, 255})
+			}
 			var detector voiceDetector
 			anchor := image.Pt(305*scale, 83*scale)
 			if rtl {
