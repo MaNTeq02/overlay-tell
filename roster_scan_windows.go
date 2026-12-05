@@ -110,10 +110,14 @@ func postRosterWheel(delta int16) bool {
 	packed := uintptr(uint32(x)) | uintptr(uint32(y))<<32
 	under, _, _ := user32.NewProc("WindowFromPoint").Call(packed)
 	root, _, _ := user32.NewProc("GetAncestor").Call(under, 2)
-	if root != source.handle {
+	return postRosterWheelMessage(source.handle, root, delta, x, y)
+}
+
+func postRosterWheelMessage(sourceHWND, targetRoot uintptr, delta int16, x, y int32) bool {
+	if sourceHWND == 0 || targetRoot != sourceHWND {
 		return false
 	}
 	l := uintptr(uint16(x)) | uintptr(uint16(y))<<16
-	ok, _, _ := postFrame.Call(source.handle, 0x020A, uintptr(uint16(delta))<<16, l) // WM_MOUSEWHEEL
+	ok, _, _ := postFrame.Call(sourceHWND, 0x020A, uintptr(uint16(delta))<<16, l) // WM_MOUSEWHEEL
 	return ok != 0
 }
