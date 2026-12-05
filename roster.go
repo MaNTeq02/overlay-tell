@@ -42,23 +42,3 @@ func (v *voiceDetector) members(f callFrame, anchor image.Point, dpi int, now ti
 	}
 	return rows
 }
-
-// Keep the release grace for a speaking indicator, never for membership.
-// Re-read the current name before applying a previous row's colour.
-func rosterActivity(f callFrame, previous []seenSpeaker, rows []participant, now time.Time) []seenSpeaker {
-	var next []seenSpeaker
-	for i, p := range rows {
-		if !p.idle {
-			next = append(next, seenSpeaker{p, nameInk(f, p), now})
-			continue
-		}
-		for _, old := range previous {
-			if now.Sub(old.at) < 90*time.Millisecond && old.ink != 0 && abs(p.centerY-old.row.centerY) <= int(3*p.unit) && old.ink == nameInk(f, p) {
-				rows[i].idle = false
-				next = append(next, old)
-				break
-			}
-		}
-	}
-	return next
-}

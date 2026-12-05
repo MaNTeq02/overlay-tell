@@ -15,9 +15,9 @@ func TestBadgeSnapshotInvalidation(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatal("fixture row count")
 	}
-	var s badgeSnapshot
+	var s badgeCompositor
 	layout := badgeLayout{96, 1200, 600, false, 1}
-	changed := func() bool { return s.changed(f, rows, chat, layout) }
+	changed := func() bool { _, changed := s.render(f, rows, chat, layout); return changed }
 	toggle := func(p image.Point) { f.pixels[(p.Y*f.size.X+p.X)*4] ^= 0x7f }
 	if !changed() || changed() {
 		t.Fatal("first frame or unchanged image")
@@ -60,9 +60,8 @@ func BenchmarkGameOverlay(b *testing.B) {
 			talking := callFixture(1, 1, false)
 			copy(talking.pixels[180*380*4:], f.pixels[180*380*4:])
 			var d voiceDetector
-			var s badgeSnapshot
+			var s badgeCompositor
 			layout := badgeLayout{96, 1920, 1080, false, 1}
-			var seen []seenSpeaker
 			now := time.Now()
 			b.ReportAllocs()
 			b.ResetTimer()
@@ -74,12 +73,9 @@ func BenchmarkGameOverlay(b *testing.B) {
 				frame.pixels[(480*380+20)*4] ^= 1
 				now = now.Add(100 * time.Millisecond)
 				rows := d.members(frame, image.Pt(82, 83), 96, now)
-				seen = rosterActivity(frame, seen, rows, now)
 				ctrl, _ := frame.controls(1)
 				chat := frame.messageBubbles(ctrl, rows)
-				if s.changed(frame, rows, chat, layout) {
-					callOverlayImage(frame, rows, chat, layout.dpi, layout.width, layout.height, layout.left, layout.unit)
-				}
+				s.render(frame, rows, chat, layout)
 			}
 		})
 	}

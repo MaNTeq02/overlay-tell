@@ -137,14 +137,12 @@ var (
 
 	stateText                      string
 	detector                       voiceDetector
-	recent                         []seenSpeaker
 	displayed                      []participant
 	nextOpen                       time.Time
 	referenceSize, referenceAnchor image.Point
 	referenceDPI                   int
 )
 
-var lastFound []participant
 var messages []image.Rectangle
 var layoutUnit float64
 
@@ -166,9 +164,7 @@ func resetFrames() {
 		stream.close()
 		stream = nil
 	}
-	recent = nil
 	displayed = nil
-	lastFound = nil
 	messages = nil
 	detector = voiceDetector{}
 	gotFrame = false
@@ -289,29 +285,6 @@ func tick() {
 		return
 	}
 	if pixels == nil {
-		// A quiet Telegram window may never emit another frame after the
-		// transition to silence. Complete outstanding release timers anyway.
-		if len(recent) > 0 && len(stream.pixels) > 0 {
-			// A coalesced static frame can still have a release timer pending.
-			pending := false
-			for i, p := range lastFound {
-				if p.idle && i < len(displayed) && !displayed[i].idle {
-					pending = true
-					break
-				}
-			}
-			if pending {
-				f := callFrame{stream.pixels, stream.size}
-				fresh := append([]participant(nil), lastFound...)
-				before := countSpeaking(displayed)
-				recent = rosterActivity(f, recent, fresh, now)
-				displayed = fresh
-				if countSpeaking(fresh) != before {
-					redrawLast()
-					rosterStatus()
-				}
-			}
-		}
 		// WGC can coalesce identical frames. A static speaking row stays
 		// visible until Telegram changes its status or the window disappears.
 		if now.Sub(lastFrame) > 4*time.Second && !gotFrame {
@@ -324,9 +297,7 @@ func tick() {
 	gotFrame = true
 	lastFrame = time.Now()
 	frame := callFrame{pixels, stream.size}
-	lastFound = detector.members(frame, anchor, captureDPI, now)
-	displayed = append(displayed[:0], lastFound...)
-	recent = rosterActivity(frame, recent, displayed, now)
+	displayed = detector.members(frame, anchor, captureDPI, now)
 	layoutUnit = detector.column.unit
 	if layoutUnit <= 0 {
 		layoutUnit = float64(captureDPI) / 96
@@ -383,10 +354,9 @@ func showBadge(frame callFrame, people []participant) bool {
 	target := gameView.screen
 	margin := 16 * target.dpi / 96
 	layout := badgeLayout{target.dpi * prefs.Percent / 100, target.area.Dx() - 2*margin, target.area.Dy() - 2*margin, prefs.Left, layoutUnit}
-	if gameView.snapshot.changed(frame, people, messages, layout) {
-		img := callOverlayImage(frame, people, messages, layout.dpi, layout.width, layout.height, layout.left, layout.unit)
+	img, changed := gameView.renderer.render(frame, people, messages, layout)
+	if changed || gameView.retry {
 		if img == nil || !surface.upload(badge, img) {
-			gameView.snapshot.valid = false
 			gameView.retry = true
 			return false
 		}

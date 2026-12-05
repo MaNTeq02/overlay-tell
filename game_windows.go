@@ -52,7 +52,7 @@ func screenFor(active uintptr) (screenTarget, bool) {
 
 type overlayView struct {
 	screen    screenTarget
-	snapshot  badgeSnapshot
+	renderer  badgeCompositor
 	nextCheck time.Time
 	retry     bool
 }

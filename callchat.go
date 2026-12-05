@@ -191,15 +191,24 @@ func (f callFrame) lastBubble(bottom int, u float64, people []participant) (imag
 		y := top
 		if f.smallPortrait(x, y, u) {
 			r := image.Rect(max(left, x-s(3)), max(0, y-s(3)), min(right, 2*center-x+s(3)), bottom)
-			if r.Dx() > s(32) && r.Dy() >= s(19) {
+			overRoster := false
+			for _, person := range people {
+				if r.Overlaps(person.avatar) || r.Overlaps(person.name) {
+					overRoster = true
+					break
+				}
+			}
+			if !overRoster && r.Dx() > s(32) && r.Dy() >= s(19) {
 				return r, true
 			}
 		}
 	}
 	// A bubble may overlap the member list. In that case the outermost ink
-	// belongs to other widgets. Match the bubble's small sender portrait to
-	// a member picture and reconstruct its symmetric bounds from that anchor.
-	return f.bubbleOverList(bottom, left, right, u, people)
+	// belongs to other widgets. Verify the boundary of the message plate.
+	if len(people) == 0 {
+		return image.Rectangle{}, false
+	}
+	return f.bubbleOverList(bottom, left, right, u)
 }
 func (f callFrame) smallPortrait(x, y int, u float64) bool {
 	s := func(n int) int { return scaled(n, u) }
@@ -221,70 +230,54 @@ func (f callFrame) smallPortrait(x, y int, u float64) bool {
 	}
 	return inside >= 4 && corners >= 2
 }
-func (f callFrame) bubbleOverList(bottom, left, right int, u float64, people []participant) (image.Rectangle, bool) {
+
+// Over the member list Telegram paints a centered dark rounded plate.
+// Read both edges on the same scanline. A face match alone can select a
+// full-size roster photo and include several unrelated rows in a message.
+func (f callFrame) bubbleOverList(bottom, left, right int, u float64) (image.Rectangle, bool) {
 	s := func(n int) int { return scaled(n, u) }
-	if len(people) == 0 {
-		return image.Rectangle{}, false
-	}
-	// Candidate tops from the source layout: 24 for a short message, and
-	// padding plus N text lines for longer or administrator messages.
-	bounds := image.Rectangle{Max: f.size}
 	center := f.size.X / 2
-	best := 18
-	var found image.Rectangle
-	// Match a few representative portrait pixels before doing a full check.
-	type signature struct{ c [9]color.NRGBA }
-	points := [9]image.Point{{7, 6}, {13, 13}, {6, 12}, {12, 5}, {10, 10}, {15, 9}, {9, 15}, {7, 8}, {12, 11}}
-	refs := make([]signature, 0, len(people))
-	for _, p := range people {
-		var ref signature
-		for i, pt := range points {
-			ref.c[i] = f.sample(p.avatar, float64(pt.X)/20, float64(pt.Y)/20)
-		}
-		refs = append(refs, ref)
-	}
-	tried := map[int]bool{}
+	panel := f.at(center, f.size.Y-1-s(4))
 	for lines := 1; lines <= 8; lines++ {
 		for _, font := range []int{16, 17, 15, 18} {
-			y := bottom - max(s(24), s(5+font*lines)) + s(2)
-			if y < s(51) || tried[y] {
+			top := bottom - max(s(24), s(5+lines*font))
+			if top < s(50) {
 				continue
 			}
-			tried[y] = true
-			for x := left + s(2); x < center-s(13); x += max(1, s(1)) {
-				r := image.Rect(x-s(2), y-s(2), 2*center-x+s(2), bottom)
-				if !r.In(bounds) || r.Max.X > right || r.Dx() < s(38) {
+			y := top + s(12)
+			for x := left + s(3); x < center-s(18); x++ {
+				end := 2*center - x
+				if end+s(3) >= right {
 					continue
 				}
-				for _, ref := range refs {
-					err := 0
-					for i, pt := range points {
-						err += distance(f.at(x+s(pt.X), y+s(pt.Y)), ref.c[i])
-						if err > best*len(points) || (i == 1 && err > best*4) {
-							break
-						}
-						if i == len(points)-1 && err/len(points) < best && f.smallPortrait(x, y, u) {
-							// Require sender/text ink inside the expected message body.
-							white := 0
-							for yy := y; yy < min(bottom, y+s(20)); yy += 2 {
-								for xx := x + s(24); xx < r.Max.X-s(4); xx += 2 {
-									c := f.at(xx, yy)
-									if min(c.R, c.G, c.B) > 156 {
-										white++
-									}
-								}
-							}
-							if white >= 3 {
-								best = err / len(points)
-								found = r
-							}
+				edge := func(x, dir int) bool {
+					inside := f.at(x+dir*s(1), y)
+					outside := f.at(x-dir*s(2), y)
+					return distance(inside, panel) < 12 && distance(outside, panel) > distance(inside, panel)+7
+				}
+				if !edge(x, 1) || !edge(end, -1) || !f.smallPortrait(x+s(2), top+s(2), u) {
+					continue
+				}
+				// The last text line must actually extend down to this bubble.
+				ink := 0
+				for yy := bottom - s(17); yy < bottom-s(3); yy++ {
+					for xx := x + s(25); xx < end-s(5); xx++ {
+						c := f.at(xx, yy)
+						if max(c.R, c.G, c.B) > 155 {
+							ink++
 						}
 					}
 				}
+				if ink >= s(6) {
+					return image.Rect(x, top, end, bottom), true
+				}
+			}
+			if lines == 1 {
+				break
 			}
 		}
 	}
-	return found, !found.Empty()
+	return image.Rectangle{}, false
 }
 
 // Draw the actual sender + message together. This keeps RTL, emoji and custom
@@ -339,6 +332,11 @@ func callOverlayImage(f callFrame, rows []participant, chat []image.Rectangle, d
 		y += gap
 		for yy := 0; yy < sz.Y; yy++ {
 			for xx := 0; xx < sz.X; xx++ {
+				if sz == r.Size() {
+					c := f.at(r.Min.X+xx, r.Min.Y+yy)
+					dst.SetRGBA(x0+xx, y+yy, color.RGBA(c))
+					continue
+				}
 				c := f.sample(r, (float64(xx)+0.5)/float64(sz.X), (float64(yy)+0.5)/float64(sz.Y))
 				dst.SetRGBA(x0+xx, y+yy, color.RGBA(c))
 			}

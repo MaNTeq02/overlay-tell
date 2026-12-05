@@ -83,23 +83,33 @@ func (f callFrame) readParticipant(cx, cy int, unit float64, requireStatus bool)
 		return participant{}, false
 	}
 	// The speaking status is on the baseline below the name in both layouts.
-	required := max(4, s(8))
-	n := 0
-	statusBottom := min(f.size.Y, cy+s(22))
-	for y := cy + 1; y < statusBottom && n < required; y++ {
-		if f.flatLine(line.Min.X, line.Max.X, y) && !emergingGreen(f.at(line.Min.X, y)) {
+	// Count the dominant text colour. Windows text smoothing and bio emoji
+	// can put isolated green pixels inside an otherwise blue listening label.
+	statusLine := line
+	if leftAvatar {
+		statusLine.Max.X = min(line.Max.X, line.Min.X+s(112))
+	} else {
+		statusLine.Min.X = max(line.Min.X, line.Max.X-s(112))
+	}
+	hits, other := 0, 0
+	first, last := line.Max.X, line.Min.X
+	for y := cy + 1; y < min(f.size.Y, cy+s(22)); y++ {
+		if f.flatLine(statusLine.Min.X, statusLine.Max.X, y) {
 			continue
 		}
-		for x := line.Min.X; x < line.Max.X; x++ {
-			if emergingGreen(f.at(x, y)) {
-				n++
-				if n == required {
-					break
-				}
+		for x := statusLine.Min.X; x < statusLine.Max.X; x++ {
+			c := f.at(x, y)
+			if green(c) {
+				hits++
+				first = min(first, x)
+				last = max(last, x)
+			} else if max(c.R, c.G, c.B) > 110 {
+				other++
 			}
 		}
 	}
-	if requireStatus && n < required {
+	activeStatus := hits >= max(4, s(8)) && hits > other && last-first >= s(12)
+	if requireStatus && !activeStatus {
 		return participant{}, false
 	}
 	// The solid row background occupies a majority of the name band.
@@ -136,7 +146,7 @@ func (f callFrame) readParticipant(cx, cy int, unit float64, requireStatus bool)
 	if ink.Empty() {
 		return participant{}, false
 	}
-	return participant{avatar: avatar, name: ink.Inset(-1).Intersect(line), background: bg, centerY: cy, unit: unit, idle: n < required}, true
+	return participant{avatar: avatar, name: ink.Inset(-1).Intersect(line), background: bg, centerY: cy, unit: unit, idle: !activeStatus}, true
 }
 
 // Find individual green components at either edge of the member list. A mic

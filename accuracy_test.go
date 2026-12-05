@@ -62,23 +62,14 @@ func TestReleaseAndRowReplacement(t *testing.T) {
 	var d voiceDetector
 	anchor := image.Pt(80, 83)
 	rows := d.members(f, anchor, 96, now)
-	seen := rosterActivity(f, nil, rows, now)
-	if len(seen) != 1 || len(rows) != 2 {
+	if len(rows) != 2 || rows[0].idle {
 		t.Fatal(rows)
 	}
 	quiet := callFixture(1, 0, false)
-	activeAfter := func(delay time.Duration) int {
-		rows := d.members(quiet, anchor, 96, now.Add(delay))
-		return len(rosterActivity(quiet, seen, rows, now.Add(delay)))
-	}
-	if activeAfter(50*time.Millisecond) != 1 || activeAfter(100*time.Millisecond) != 0 {
-		t.Fatal("speaking release grace did not track the current name")
-	}
-	r := rows[0].name
-	fillFrame(quiet, r, rows[0].background)
-	fillFrame(quiet, r.Inset(3), color.NRGBA{255, 255, 255, 255})
-	if activeAfter(30*time.Millisecond) != 0 {
-		t.Fatal("replacement inherited previous speaker's highlight")
+	fillFrame(quiet, image.Rect(80, 89, 83, 94), color.NRGBA{115, 220, 116, 255})
+	rows = d.members(quiet, anchor, 96, now.Add(time.Millisecond))
+	if len(rows) != 2 || !rows[0].idle {
+		t.Fatal("listening row held active by coloured pixels", rows)
 	}
 }
 

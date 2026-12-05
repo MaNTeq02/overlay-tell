@@ -29,14 +29,12 @@ func TestLiveRoster(t *testing.T) {
 	for _, rtl := range []bool{false, true} {
 		var d voiceDetector
 		now := time.Now()
-		var recent []seenSpeaker
 		for _, step := range []struct{ count, mask int }{{1, 0}, {2, 0}, {2, 1}, {2, 3}, {2, 2}, {1, 0}} {
 			f := callFixture(1, step.mask, rtl)
 			if step.count == 1 {
 				fillFrame(f, image.Rect(0, 109, 380, 162), color.NRGBA{44, 50, 59, 255})
 			}
 			rows := d.members(f, image.Pt(82, 83), 96, now)
-			recent = rosterActivity(f, recent, rows, now)
 			if len(rows) != step.count {
 				t.Fatalf("expected %d, got %v", step.count, rows)
 			}
@@ -132,5 +130,40 @@ func TestEmojiPickerTarget(t *testing.T) {
 	p, ok := f.messageButton(controls)
 	if !ok || !image.Pt(p.X, p.Y).In(image.Rect(259, 437, 271, 444)) {
 		t.Fatal("missed Message", p)
+	}
+}
+
+func TestMessagesOverDenseListeningRoster(t *testing.T) {
+	f, bottom := chatFixture(false)
+	bg := color.NRGBA{44, 50, 59, 255}
+	fillFrame(f, image.Rect(16, 54, 364, 410), bg)
+	src := callFixture(1, 0, false)
+	for row := 0; row < 6; row++ {
+		for y := 0; y < 52; y++ {
+			dest := ((57+row*52+y)*380 + 16) * 4
+			start := ((57+y)*380 + 16) * 4
+			copy(f.pixels[dest:dest+348*4], src.pixels[start:start+348*4])
+		}
+	}
+	var d voiceDetector
+	rows := d.members(f, image.Pt(80, 83), 96, time.Now())
+	c, ok := f.controls(1)
+	if len(rows) != 6 || !ok {
+		t.Fatal("fixture", rows, c)
+	}
+	for _, p := range rows {
+		if !p.idle {
+			t.Fatal("listening row marked active")
+		}
+	}
+	if m := f.messageBubbles(c, rows); len(m) != 0 {
+		t.Fatal("roster copied as chat", m)
+	}
+	r := image.Rect(133, bottom-24, 247, bottom)
+	fillFrame(f, r, color.NRGBA{29, 36, 42, 255})
+	paintedMessage(f, bottom, true)
+	m := f.messageBubbles(c, rows)
+	if len(m) != 1 || !image.Pt(232, bottom-12).In(m[0]) || m[0].Dx() > 120 || m[0].Dy() > 27 {
+		t.Fatal("incorrect message crop", m)
 	}
 }
