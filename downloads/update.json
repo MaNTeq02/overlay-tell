@@ -1,16 +1,16 @@
 {
-  "version": "1.4.1",
-  "revision": "219deaea06475bc53cf6f8c0d5aa8cf184bd0ba7",
+  "version": "1.4.2",
+  "revision": "4b0f5075f7f00f7ff51832ed94e729a955c20701",
   "assets": [
     {
       "name": "TelegramCallOverlay.exe",
-      "size": 6693888,
-      "digest": "sha256:1a76dd9d12fcb240a72c899e2697dbbad958a99e7eace583906d9e9218707900"
+      "size": 6701056,
+      "digest": "sha256:23087a32d3137de09a6f81884f2b815a214dca9933af6f97354c6f9c58458929"
     },
     {
       "name": "TelegramCallOverlay-arm64.exe",
-      "size": 6034432,
-      "digest": "sha256:491659a402289d983e309a28fc85b51f6c66b662a3736440f4b6873c30c2fb03"
+      "size": 6041088,
+      "digest": "sha256:4689cc3320ecea87e0afe78b143e38ad1096f5f6217c3566de3dd4dd008143a9"
     }
   ]
 }
