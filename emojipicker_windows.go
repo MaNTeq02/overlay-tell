@@ -22,7 +22,7 @@ func openEmojiPicker() {
 	if stream == nil || len(stream.pixels) == 0 {
 		return
 	}
-	f := callFrame{stream.pixels, stream.size}
+	f := callFrame{pixels: stream.pixels, size: stream.size}
 	unit := float64(captureDPI) / 96
 	if detector.column.unit > 0 {
 		unit = detector.column.unit

@@ -5,6 +5,59 @@ import (
 	"slices"
 )
 
+// A resized Telegram call caps the centered roster at 480 logical pixels.
+// Include the normal 16-pixel gutters so the compact detector can work in a
+// zero-copy view and then hand the renderer full-frame coordinates.
+func (v *voiceDetector) centeredMembers(f callFrame, anchor image.Point, dpiUnit float64) ([]participant, bool) {
+	var recognized bool
+	for _, unit := range []float64{dpiUnit, dpiUnit * 1.25, dpiUnit * .8, dpiUnit * 1.5, dpiUnit * 2} {
+		width := scaled(512, unit)
+		if f.size.X < width+scaled(12, unit) {
+			continue
+		}
+		left := (f.size.X - width) / 2
+		bounds := image.Rect(left, 0, left+width, f.size.Y)
+		view := f.columns(bounds.Min.X, bounds.Max.X)
+		top, ok := view.rosterPanelTop(unit)
+		if !ok {
+			continue
+		}
+		recognized = true
+		inset := scaled(44, unit)
+		columns := [9]micColumn{{}, {width - inset, unit}, {inset, unit}}
+		if v.centered.Min.X == left && v.centered.Dx() == width {
+			columns[0] = v.column
+		}
+		rows := v.panelMembers(view, columns, top, unit, anchor.Sub(bounds.Min))
+		if len(rows) > 0 {
+			v.centered = bounds
+			shiftParticipantColumns(rows, bounds.Min.X)
+			return rows, true
+		}
+	}
+	return nil, recognized
+}
+
+func shiftParticipantColumns(rows []participant, x int) {
+	p := image.Pt(x, 0)
+	for i := range rows {
+		rows[i].name = rows[i].name.Add(p)
+		rows[i].avatar = rows[i].avatar.Add(p)
+	}
+}
+
+func (v *voiceDetector) snapshotRows(f callFrame, rows []participant) []participant {
+	if v.centered.Empty() {
+		return f.rowsForSnapshot(rows, v.column)
+	}
+	left, right := v.centered.Min.X, v.centered.Max.X
+	local := slices.Clone(rows)
+	shiftParticipantColumns(local, -left)
+	verified := f.columns(left, right).rowsForSnapshot(local, v.column)
+	shiftParticipantColumns(verified, left)
+	return verified
+}
+
 // Identify the top of the lowest compact card with a full-width top edge
 // and both inset side gutters. The separator between video and members
 // has the same background as the gutters on both sides of the card.

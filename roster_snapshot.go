@@ -95,7 +95,7 @@ type savedMember struct {
 func saveMember(f callFrame, p participant, key rosterIdentity) savedMember {
 	bounds := p.avatar.Union(p.name)
 	size := bounds.Size()
-	out := callFrame{make([]byte, size.X*size.Y*4), size}
+	out := callFrame{pixels: make([]byte, size.X*size.Y*4), size: size}
 	copyFrame(out, f, bounds, image.Point{})
 	p.avatar = p.avatar.Sub(bounds.Min)
 	p.name = p.name.Sub(bounds.Min)
@@ -105,8 +105,8 @@ func saveMember(f callFrame, p participant, key rosterIdentity) savedMember {
 
 func copyFrame(dst, src callFrame, r image.Rectangle, at image.Point) {
 	for y := 0; y < r.Dy(); y++ {
-		from := ((r.Min.Y+y)*src.size.X + r.Min.X) * 4
-		to := ((at.Y+y)*dst.size.X + at.X) * 4
+		from := src.pixelOffset(r.Min.X, r.Min.Y+y)
+		to := dst.pixelOffset(at.X, at.Y+y)
 		copy(dst.pixels[to:to+r.Dx()*4], src.pixels[from:from+r.Dx()*4])
 	}
 }
@@ -246,7 +246,7 @@ func (s *rosterSnapshot) page(f callFrame, live []participant, size int) (callFr
 	if cap(s.atlas.pixels) < length {
 		s.atlas.pixels = make([]byte, length)
 	}
-	atlas := callFrame{s.atlas.pixels[:length], image.Pt(width, height)}
+	atlas := callFrame{pixels: s.atlas.pixels[:length], size: image.Pt(width, height)}
 	copyFrame(atlas, f, image.Rectangle{Max: f.size}, image.Point{})
 	out := make([]participant, 0, len(selected))
 	y := f.size.Y

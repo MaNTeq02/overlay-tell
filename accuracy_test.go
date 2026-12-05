@@ -136,14 +136,14 @@ func TestOneFrameQuietSpeaker(t *testing.T) {
 			if !pick(quiet)[0].idle {
 				t.Fatal("photo marked active")
 			}
-			halo := callFrame{append([]byte(nil), quiet.pixels...), quiet.size}
+			halo := callFrame{pixels: append([]byte(nil), quiet.pixels...), size: quiet.size}
 			for _, v := range []image.Point{{22, 0}, {-22, 0}, {0, 22}, {0, -22}} {
 				circle(halo, cx+v.X*scale, p.centerY+v.Y*scale, scale, weak)
 			}
 			if pick(halo)[0].idle || !pick(quiet)[0].idle {
 				t.Fatal("missed one-frame halo")
 			}
-			mic := callFrame{append([]byte(nil), quiet.pixels...), quiet.size}
+			mic := callFrame{pixels: append([]byte(nil), quiet.pixels...), size: quiet.size}
 			for y := 74 * scale; y < 94*scale; y++ {
 				for x := 328 * scale; x < 346*scale; x++ {
 					xx := x

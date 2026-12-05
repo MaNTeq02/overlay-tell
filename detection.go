@@ -17,6 +17,7 @@ type micColumn struct {
 }
 type voiceDetector struct {
 	column        micColumn
+	centered      image.Rectangle
 	lastDiscovery time.Time
 }
 

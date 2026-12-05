@@ -17,7 +17,7 @@ func publishVoice(frame callFrame, rows []participant) {
 	if hybridBridge == nil {
 		return
 	}
-	verified := frame.rowsForSnapshot(rows, detector.column)
+	verified := detector.snapshotRows(frame, rows)
 	voice := make([]voiceRow, 0, len(verified))
 	for _, row := range verified {
 		voice = append(voice, voiceSignature(frame, row))
@@ -47,8 +47,8 @@ func pickHybridMember() {
 		return
 	}
 	pt := image.Pt(int(cursor.x-bounds.left)*stream.size.X/int(width), int(cursor.y-bounds.top)*stream.size.Y/int(height))
-	frame := callFrame{stream.pixels, stream.size}
-	for _, row := range frame.rowsForSnapshot(displayed, detector.column) {
+	frame := callFrame{pixels: stream.pixels, size: stream.size}
+	for _, row := range detector.snapshotRows(frame, displayed) {
 		if pt.Y >= row.avatar.Min.Y && pt.Y < row.avatar.Max.Y && (pt.In(row.avatar) || pt.In(row.name.Inset(-5))) {
 			hybridBridge.pick(voiceSignature(frame, row))
 			return

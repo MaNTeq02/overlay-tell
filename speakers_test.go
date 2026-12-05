@@ -10,7 +10,7 @@ import (
 // percentage line, profile photos and the call controls under the list.
 func callFixture(d, mask int, rtl bool) callFrame {
 	size := image.Pt(380*d, 520*d)
-	f := callFrame{make([]byte, size.X*size.Y*4), size}
+	f := callFrame{pixels: make([]byte, size.X*size.Y*4), size: size}
 	bg := color.NRGBA{44, 50, 59, 255}
 	gray := color.NRGBA{145, 152, 162, 255}
 	active := color.NRGBA{134, 239, 144, 255}

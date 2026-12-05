@@ -28,8 +28,7 @@ func badgeDigest(seed maphash.Seed, f callFrame, rows []participant, chat []imag
 	h.SetSeed(seed)
 	addRect := func(r image.Rectangle) {
 		for y := r.Min.Y; y < r.Max.Y; y++ {
-			row := y * f.size.X
-			h.Write(f.pixels[(row+r.Min.X)*4 : (row+r.Max.X)*4])
+			h.Write(f.pixels[f.pixelOffset(r.Min.X, y):f.pixelOffset(r.Max.X, y)])
 		}
 	}
 	for _, p := range rows {

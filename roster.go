@@ -12,6 +12,13 @@ func (v *voiceDetector) members(f callFrame, anchor image.Point, dpi int, now ti
 	if f.size.X < 80 || f.size.Y < 24 || !anchor.In(image.Rectangle{Max: f.size}) {
 		return nil
 	}
+	if rows, recognized := v.centeredMembers(f, anchor, float64(dpi)/96); recognized {
+		return rows
+	}
+	if !v.centered.Empty() {
+		v.centered = image.Rectangle{}
+		v.column = micColumn{}
+	}
 	// Compare the roster geometry across columns. A preview can contain a
 	// valid-looking mic and portrait, including a copy of the overlay itself.
 	var best []participant

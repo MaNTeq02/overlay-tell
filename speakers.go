@@ -10,17 +10,26 @@ import (
 type callFrame struct {
 	pixels []byte // BGRA from Windows Graphics Capture
 	size   image.Point
+	stride int // pixels per row for a horizontal view, zero for packed frames
+}
+
+func (f callFrame) pixelOffset(x, y int) int {
+	return (y*max(f.size.X, f.stride) + x) * 4
+}
+
+func (f callFrame) columns(left, right int) callFrame {
+	return callFrame{pixels: f.pixels[left*4:], size: image.Pt(right-left, f.size.Y), stride: max(f.size.X, f.stride)}
 }
 
 func (f callFrame) at(x, y int) color.NRGBA {
-	i := (y*f.size.X + x) * 4
+	i := f.pixelOffset(x, y)
 	return color.NRGBA{f.pixels[i+2], f.pixels[i+1], f.pixels[i], 255}
 }
 
 // The capture consists mostly of flat Qt backgrounds. Compare full BGRA
 // pixels with the adjacent pixels using the runtime's vectorized equality.
 func (f callFrame) flatLine(left, right, y int) bool {
-	row := f.pixels[(y*f.size.X+left)*4 : (y*f.size.X+right)*4]
+	row := f.pixels[f.pixelOffset(left, y):f.pixelOffset(right, y)]
 	return len(row) < 8 || bytes.Equal(row[4:], row[:len(row)-4])
 }
 
@@ -290,7 +299,7 @@ func (f callFrame) scanMics(area image.Rectangle, dpi int) []participant {
 }
 
 func (f callFrame) speakers(anchor image.Point, dpi int) []participant {
-	if f.size.X < 80 || f.size.Y < 24 || len(f.pixels)/4/f.size.X < f.size.Y || !anchor.In(image.Rectangle{Max: f.size}) {
+	if f.size.X < 80 || f.size.Y < 24 || len(f.pixels) < f.pixelOffset(f.size.X, f.size.Y-1) || !anchor.In(image.Rectangle{Max: f.size}) {
 		return nil
 	}
 	start := 0

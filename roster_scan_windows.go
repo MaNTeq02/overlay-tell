@@ -24,8 +24,8 @@ func startRosterScan() {
 		status("اول پنجرهٔ تماس و فهرست اعضا را انتخاب کن.")
 		return
 	}
-	frame := callFrame{stream.pixels, stream.size}
-	rows := frame.rowsForSnapshot(displayed, detector.column)
+	frame := callFrame{pixels: stream.pixels, size: stream.size}
+	rows := detector.snapshotRows(frame, displayed)
 	snapshot.members = nil
 	snapshot.offset = 0
 	if len(rows) == 0 {
@@ -78,8 +78,8 @@ func tickRosterScan(now time.Time) {
 	if now.Before(snapshot.scanner.next) {
 		return
 	}
-	frame := callFrame{stream.pixels, stream.size}
-	rows := frame.rowsForSnapshot(displayed, detector.column)
+	frame := callFrame{pixels: stream.pixels, size: stream.size}
+	rows := detector.snapshotRows(frame, displayed)
 	wheel, done := snapshot.scanner.advance(now, frame, rows)
 	if done {
 		finishRosterScan(snapshot.scanner.phase == 4 && snapshot.scanner.movedDown)

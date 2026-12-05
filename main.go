@@ -298,7 +298,7 @@ func tick() {
 	}
 	gotFrame = true
 	lastFrame = time.Now()
-	frame := callFrame{pixels, stream.size}
+	frame := callFrame{pixels: pixels, size: stream.size}
 	displayed = detector.members(frame, anchor, captureDPI, now)
 	layoutUnit = detector.column.unit
 	if layoutUnit <= 0 {
@@ -352,7 +352,7 @@ func rosterStatus() {
 }
 func redrawLast() {
 	if stream != nil && (len(displayed) > 0 || len(messages) > 0 || len(snapshot.members) > 0) {
-		showBadge(callFrame{stream.pixels, stream.size}, displayed)
+		showBadge(callFrame{pixels: stream.pixels, size: stream.size}, displayed)
 	}
 }
 func showBadge(frame callFrame, people []participant) bool {
@@ -375,7 +375,7 @@ func showBadge(frame callFrame, people []participant) bool {
 	margin := 16 * target.dpi / 96
 	layout := badgeLayout{target.dpi * prefs.Percent / 100, target.area.Dx() - 2*margin, target.area.Dy() - 2*margin, prefs.Left, layoutUnit}
 	if len(snapshot.members) > 0 {
-		people = frame.rowsForSnapshot(people, detector.column)
+		people = detector.snapshotRows(frame, people)
 		frame, people = snapshot.page(frame, people, rosterPageCapacity(layout.dpi, layout.height, len(messages) > 0))
 	}
 	img, changed := gameView.renderer.render(frame, people, messages, layout)
@@ -580,7 +580,7 @@ func main() {
 			return
 		}
 	}
-	mainWindow, _, _ = createWindow.Call(0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerControl"))), uintptr(unsafe.Pointer(utf16("Telegram Speaker Overlay"))),
+	mainWindow, _, _ = createWindow.Call(0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerControl"))), uintptr(unsafe.Pointer(utf16("Telegram Speaker Overlay "+appVersion))),
 		0x00CA0000, 0x80000000, 0x80000000, 540, 510, 0, 0, instance, 0)
 	// WS_EX_LAYERED | TRANSPARENT | NOACTIVATE | TOOLWINDOW: mouse and
 	// keyboard input continue to go to the app underneath the speaker badges.

@@ -277,7 +277,7 @@ func TestFiveSixCameraGrid(t *testing.T) {
 			mask := 1 << (frame % 2)
 			src := callFixture(1, mask, rtl)
 			offset := ((count + 1) / 2) * 68
-			f := callFrame{make([]byte, 380*(520+offset)*4), image.Pt(380, 520+offset)}
+			f := callFrame{pixels: make([]byte, 380*(520+offset)*4), size: image.Pt(380, 520+offset)}
 			stride := 380 * 4
 			copy(f.pixels, src.pixels[:50*stride])
 			copy(f.pixels[(50+offset)*stride:], src.pixels[50*stride:])
