@@ -131,6 +131,28 @@ func (f callFrame) lastBubble(bottom int, u float64, people []participant) (imag
 		return image.Rectangle{}, false
 	}
 
+	// Locate the sender first. The invite control or a reaction animation
+	// can extend far outside a one-line message's actual bounds.
+	if top := bottom - s(24); top >= s(50) {
+		for x := left + s(2); x < center-s(14); x++ {
+			r := image.Rect(x-s(2), top, 2*center-x+s(2), bottom)
+			if r.Max.X > right {
+				continue
+			}
+			cy := top + s(12)
+			// Both mid-height edges must belong to the same small photo.
+			// A partial photo against a list row can satisfy interior samples
+			// but would shift the inferred message bounds sideways.
+			if distance(f.at(x+s(2), cy), f.at(x-s(1), cy)) < 12 ||
+				distance(f.at(x+s(17), cy), f.at(x+s(20), cy)) < 12 {
+				continue
+			}
+			if f.smallPortrait(x, top+s(2), u) && f.messageEnds(r, u) {
+				return r, true
+			}
+		}
+	}
+
 	// Start at the text/portrait nearest the bottom. Blank lines between
 	// Telegram bubbles include the 8-unit widget spacing. Keep wrapped text.
 	minX, maxX := right, left
@@ -198,7 +220,7 @@ func (f callFrame) lastBubble(bottom int, u float64, people []participant) (imag
 					break
 				}
 			}
-			if !overRoster && r.Dx() > s(32) && r.Dy() >= s(19) {
+			if !overRoster && r.Dx() > s(32) && r.Dy() >= s(19) && f.messageEnds(r, u) {
 				return r, true
 			}
 		}
@@ -210,6 +232,35 @@ func (f callFrame) lastBubble(bottom int, u float64, people []participant) (imag
 	}
 	return f.bubbleOverList(bottom, left, right, u)
 }
+
+// White sender glyphs follow the portrait; the longest text line ends
+// just before Telegram's right padding. Dark list labels are not messages.
+func (f callFrame) messageEnds(r image.Rectangle, u float64) bool {
+	s := func(n int) int { return scaled(n, u) }
+	if r.Dx() < s(39) {
+		return false
+	}
+	name, tail := 0, 0
+	for y := r.Min.Y + s(3); y < r.Max.Y-s(2); y++ {
+		for x := r.Min.X + s(25); x < min(r.Min.X+s(45), r.Max.X-s(5)) && y < r.Min.Y+s(22); x++ {
+			c := f.at(x, y)
+			if min(c.R, c.G, c.B) > 165 {
+				name++
+			}
+		}
+		for x := max(r.Min.X+s(26), r.Max.X-s(21)); x < r.Max.X-s(4); x++ {
+			c := f.at(x, y)
+			if max(c.R, c.G, c.B) > 172 {
+				tail++
+			}
+		}
+		if name >= s(4) && tail >= s(4) {
+			return true
+		}
+	}
+	return false
+}
+
 func (f callFrame) smallPortrait(x, y int, u float64) bool {
 	s := func(n int) int { return scaled(n, u) }
 	r := image.Rect(x, y, x+s(20), y+s(20))
@@ -268,7 +319,7 @@ func (f callFrame) bubbleOverList(bottom, left, right int, u float64) (image.Rec
 						}
 					}
 				}
-				if ink >= s(6) {
+				if ink >= s(6) && f.messageEnds(image.Rect(x, top, end, bottom), u) {
 					return image.Rect(x, top, end, bottom), true
 				}
 			}
@@ -286,7 +337,7 @@ func callOverlayImage(f callFrame, rows []participant, chat []image.Rectangle, d
 	if len(chat) == 0 {
 		return badgeImage(f, rows, dpi, w, h, left)
 	}
-	zoom := float64(dpi) / 96 / unit
+	zoom := 1.15 * float64(dpi) / 96 / unit
 	gap := max(2, scaled(5, float64(dpi)/96))
 	var dims []image.Point
 	available := h
@@ -330,15 +381,27 @@ func callOverlayImage(f callFrame, rows []participant, chat []image.Rectangle, d
 		r := chat[len(chat)-1-k]
 		x0 := edge(sz.X)
 		y += gap
+		radius := min(7*zoom*unit, float64(sz.Y)/2, float64(sz.X)/2)
 		for yy := 0; yy < sz.Y; yy++ {
 			for xx := 0; xx < sz.X; xx++ {
-				if sz == r.Size() {
-					c := f.at(r.Min.X+xx, r.Min.Y+yy)
-					dst.SetRGBA(x0+xx, y+yy, color.RGBA(c))
+				u, v := (float64(xx)+0.5)/float64(sz.X), (float64(yy)+0.5)/float64(sz.Y)
+				c := f.sample(r, u, v)
+				// Redraw the message on one consistent rounded surface. Keep
+				// the sender portrait and coloured glyphs, suppress dim UI
+				// showing through Telegram's translucent bubble.
+				px, py := float64(xx)+0.5, float64(yy)+0.5
+				dx := px - max(radius, min(px, float64(sz.X)-radius))
+				dy := py - max(radius, min(py, float64(sz.Y)-radius))
+				if dx*dx+dy*dy > radius*radius {
 					continue
 				}
-				c := f.sample(r, (float64(xx)+0.5)/float64(sz.X), (float64(yy)+0.5)/float64(sz.Y))
-				dst.SetRGBA(x0+xx, y+yy, color.RGBA(c))
+				sx, sy := u*float64(r.Dx())/unit, v*float64(r.Dy())/unit
+				photo := (sx-12)*(sx-12)+(sy-12)*(sy-12) <= 100
+				out := color.RGBA{24, 33, 46, 255}
+				if photo || (sx >= 24 && max(c.R, c.G, c.B) > 78) {
+					out = color.RGBA(c)
+				}
+				dst.SetRGBA(x0+xx, y+yy, out)
 			}
 		}
 		y += sz.Y

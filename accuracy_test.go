@@ -113,3 +113,52 @@ func TestPositionAndSize(t *testing.T) {
 		}
 	}
 }
+
+func TestOneFrameQuietSpeaker(t *testing.T) {
+	for _, rtl := range []bool{false, true} {
+		for _, scale := range []int{1, 2} {
+			var detector voiceDetector
+			now := time.Now()
+			pick := func(f callFrame) []participant {
+				now = now.Add(8 * time.Millisecond)
+				return detector.members(f, image.Pt(82*scale, 83*scale), 96*scale, now)
+			}
+			quiet := callFixture(scale, 0, rtl)
+			rows := pick(quiet)
+			if len(rows) != 2 || !rows[0].idle {
+				t.Fatal("quiet roster", rows)
+			}
+			p := rows[0]
+			weak := color.NRGBA{133, 148, 140, 255}
+			// A green photograph on a silent participant is not a voice halo.
+			cx := (p.avatar.Min.X + p.avatar.Max.X) / 2
+			circle(quiet, cx, p.centerY, 17*scale, weak)
+			if !pick(quiet)[0].idle {
+				t.Fatal("photo marked active")
+			}
+			halo := callFrame{append([]byte(nil), quiet.pixels...), quiet.size}
+			for _, v := range []image.Point{{22, 0}, {-22, 0}, {0, 22}, {0, -22}} {
+				circle(halo, cx+v.X*scale, p.centerY+v.Y*scale, scale, weak)
+			}
+			if pick(halo)[0].idle || !pick(quiet)[0].idle {
+				t.Fatal("missed one-frame halo")
+			}
+			mic := callFrame{append([]byte(nil), quiet.pixels...), quiet.size}
+			for y := 74 * scale; y < 94*scale; y++ {
+				for x := 328 * scale; x < 346*scale; x++ {
+					xx := x
+					if rtl {
+						xx = mic.size.X - 1 - x
+					}
+					if mic.at(xx, y).R == 145 {
+						fillFrame(mic, image.Rect(xx, y, xx+1, y+1), weak)
+					}
+				}
+			}
+			got := pick(mic)
+			if got[0].idle || !got[1].idle || !pick(quiet)[0].idle {
+				t.Fatal("missed faint mic or held stale colour", got)
+			}
+		}
+	}
+}

@@ -70,6 +70,10 @@ func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int,
 			}
 		}
 		levels := [3]float64{5, 12, 8}
+		if p.haloLevel > 0 {
+			pulse := float64(p.haloLevel)
+			levels = [3]float64{4 + pulse, 6 + 3*pulse, 4 + 2*pulse}
+		}
 		if p.idle {
 			levels = [3]float64{3, 3, 3}
 		}

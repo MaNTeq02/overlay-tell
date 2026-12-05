@@ -195,3 +195,35 @@ func TestMessageAcrossName(t *testing.T) {
 		t.Fatal("message leaked into name", p)
 	}
 }
+
+func TestChatWithInviteAndFlyingEmoji(t *testing.T) {
+	f, bottom := chatFixture(false)
+	c, _ := f.controls(1)
+	invite := image.Rect(16, bottom-64, 364, bottom-18)
+	fillFrame(f, invite, color.NRGBA{44, 50, 59, 255})
+	for x := 36; x < 125; x += 4 {
+		fillFrame(f, image.Rect(x, bottom-48, x+2, bottom-39), color.NRGBA{110, 132, 150, 255})
+	}
+	if m := f.messageBubbles(c, nil); len(m) != 0 {
+		t.Fatal("invite treated as message", m)
+	}
+	for _, b := range []int{bottom - 32, bottom} {
+		r := image.Rect(133, b-24, 247, b)
+		fillFrame(f, r, color.NRGBA{27, 33, 40, 255})
+		paintedMessage(f, b, true)
+	}
+	circle(f, 256, bottom-4, 6, color.NRGBA{255, 210, 50, 255})
+	m := f.messageBubbles(c, nil)
+	if len(m) != 2 {
+		t.Fatal("expected two sent messages", m)
+	}
+	for _, r := range m {
+		if r.Min.X < 129 || r.Max.X > 251 || r.Dy() > 27 {
+			t.Fatal("included toolbar or flying effect", r)
+		}
+	}
+	img := callOverlayImage(f, nil, m, 96, 400, 300, true, 1)
+	if img == nil || img.RGBAAt(0, 5).A != 0 {
+		t.Fatal("missing rounded message cards")
+	}
+}

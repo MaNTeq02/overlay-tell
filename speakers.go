@@ -34,6 +34,7 @@ type participant struct {
 	centerY      int
 	unit         float64 // Telegram UI scale inferred from the painted mic
 	idle         bool
+	haloLevel    int // Visible halo extent (0-3); not an audio amplitude.
 }
 
 func distance(a, b color.NRGBA) int {

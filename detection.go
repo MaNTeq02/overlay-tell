@@ -50,7 +50,10 @@ func (f callFrame) scanColumn(col micColumn, start int, learned, all bool) []par
 		}
 		// In a known column a distinctly green mic is enough while the text
 		// changes. Otherwise require separate green ink in the status line.
-		requiresStatus := !learned || strong < max(s(6), ink/4)
+		// The microphone is a uniformly tinted glyph. Accept the early,
+		// faint colour only when it spans most of the recognized glyph.
+		micActive := strong >= max(s(6), ink/4) || tint >= max(s(8), (ink+1)/2)
+		requiresStatus := !learned || !micActive
 		// Exclude red/slashed mute icons when searching via status alone.
 		if !all && tint == 0 && w > h {
 			return
@@ -99,7 +102,8 @@ func (f callFrame) scanColumn(col micColumn, start int, learned, all bool) []par
 				return
 			}
 		}
-		p.idle = p.idle && requiresStatus
+		p.haloLevel = f.voiceHalo(p)
+		p.idle = p.idle && requiresStatus && p.haloLevel == 0
 		result = append(result, p)
 	}
 	for y := max(0, start); y < f.size.Y; y++ {
@@ -201,4 +205,28 @@ func (v *voiceDetector) detect(f callFrame, anchor image.Point, dpi int, now tim
 		}
 	}
 	return nil
+}
+
+// Inspect the speaking halo outside the original portrait. Requiring
+// separated arcs keeps green photos and adjacent bio emoji out of the vote.
+func (f callFrame) voiceHalo(p participant) int {
+	cx, cy := (p.avatar.Min.X+p.avatar.Max.X)/2, p.centerY
+	var arcs [3]int
+	for _, v := range [8]image.Point{{100, 0}, {71, 71}, {0, 100}, {-71, 71}, {-100, 0}, {-71, -71}, {0, -100}, {71, -71}} {
+		for i, r := range [3]int{22, 24, 27} {
+			x, y := cx+scaled(r*v.X, p.unit/100), cy+scaled(r*v.Y, p.unit/100)
+			if image.Pt(x, y).In(image.Rectangle{Max: f.size}) {
+				c := f.at(x, y)
+				if emergingGreen(c) && int(c.G)-int(p.background.G) > 15 {
+					arcs[i]++
+				}
+			}
+		}
+	}
+	for i := len(arcs) - 1; i >= 0; i-- {
+		if arcs[i] >= 4 {
+			return i + 1
+		}
+	}
+	return 0
 }
