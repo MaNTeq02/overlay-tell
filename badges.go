@@ -78,6 +78,9 @@ func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int,
 			levels = [3]float64{3, 3, 3}
 		}
 		for k, bar := range levels {
+			if p.unobserved {
+				break
+			}
 			h := dp(bar)
 			x := left + dp(8) + k*dp(3)
 			for y := (height - h) / 2; y < (height-h)/2+h; y++ {
@@ -137,4 +140,16 @@ func blend(dst *image.RGBA, x, y int, c color.NRGBA, coverage float64) {
 	p[1] = uint8((uint32(c.G)*a + uint32(p[1])*(255-a) + 127) / 255)
 	p[2] = uint8((uint32(c.B)*a + uint32(p[2])*(255-a) + 127) / 255)
 	p[3] = uint8(a + (uint32(p[3])*(255-a)+127)/255)
+}
+
+// Reserve the same space for chat as the card compositor, so advancing a
+// page never silently skips members hidden below the edge of the display.
+func rosterPageCapacity(dpi, height int, hasChat bool) int {
+	scale := float64(dpi) / 96
+	gap := max(1, scaled(5, scale))
+	card := max(1, scaled(42, scale))
+	if hasChat {
+		height = max(card+gap, height/2)
+	}
+	return max(1, (height+gap)/(card+gap))
 }

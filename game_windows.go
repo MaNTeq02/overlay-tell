@@ -92,7 +92,7 @@ func gameAboveBadge(active uintptr) bool {
 }
 
 func updateGameView(now time.Time, force bool) {
-	if stream == nil || !gotFrame || len(displayed)+len(messages) == 0 {
+	if stream == nil || !gotFrame || len(displayed)+len(messages)+len(snapshot.members) == 0 {
 		return
 	}
 	if !force && now.Before(gameView.nextCheck) {

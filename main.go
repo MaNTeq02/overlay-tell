@@ -171,6 +171,8 @@ func resetFrames() {
 	hideBadge()
 }
 func stop(text string) {
+	snapshot = rosterSnapshot{}
+	setText(scanRosterButton, "خواندن همهٔ اعضا")
 	resetFrames()
 	background.leave(false)
 	source = targetWindow{}
@@ -280,6 +282,7 @@ func tick() {
 		return
 	}
 	if pixels == nil {
+		tickRosterScan(now)
 		// WGC can coalesce identical frames. A static speaking row stays
 		// visible until Telegram changes its status or the window disappears.
 		if now.Sub(lastFrame) > 4*time.Second && !gotFrame {
@@ -302,7 +305,11 @@ func tick() {
 		messages = frame.messageBubbles(controls, displayed)
 		frame.trimCoveredNames(displayed, messages)
 	}
-	if len(displayed) == 0 && len(messages) == 0 {
+	tickRosterScan(now)
+	if snapshot.scanner.phase == 0 && len(snapshot.members) > 0 {
+		snapshot.members = collectMembers(snapshot.members, frame, displayed)
+	}
+	if len(displayed) == 0 && len(messages) == 0 && len(snapshot.members) == 0 {
 		hideBadge()
 		status("منتظر فهرست اعضای تماس…")
 		return
@@ -327,10 +334,22 @@ func countSpeaking(rows []participant) int {
 	return n
 }
 func rosterStatus() {
+	if snapshot.scanner.phase != 0 {
+		status(fmt.Sprintf("در حال خواندن فهرست تماس… %d عضو", len(snapshot.scanner.found)))
+		return
+	}
+	if len(snapshot.members) > 0 {
+		caption := "اعضای خوانده‌شده تا اینجا"
+		if snapshot.complete {
+			caption = "فهرست ذخیره‌شده"
+		}
+		status(fmt.Sprintf("%s: %d عضو • %d تا %d", caption, len(snapshot.members), snapshot.offset+1, min(snapshot.offset+snapshot.pageSize, len(snapshot.members))))
+		return
+	}
 	status(fmt.Sprintf("اعضای قابل‌مشاهده: %d    •    در حال صحبت: %d", len(displayed), countSpeaking(displayed)))
 }
 func redrawLast() {
-	if stream != nil && (len(displayed) > 0 || len(messages) > 0) {
+	if stream != nil && (len(displayed) > 0 || len(messages) > 0 || len(snapshot.members) > 0) {
 		showBadge(callFrame{stream.pixels, stream.size}, displayed)
 	}
 }
@@ -350,6 +369,9 @@ func showBadge(frame callFrame, people []participant) bool {
 	target := gameView.screen
 	margin := 16 * target.dpi / 96
 	layout := badgeLayout{target.dpi * prefs.Percent / 100, target.area.Dx() - 2*margin, target.area.Dy() - 2*margin, prefs.Left, layoutUnit}
+	if len(snapshot.members) > 0 {
+		frame, people = snapshot.page(frame, people, rosterPageCapacity(layout.dpi, layout.height, len(messages) > 0))
+	}
 	img, changed := gameView.renderer.render(frame, people, messages, layout)
 	if changed || gameView.retry {
 		if img == nil || !surface.upload(badge, img) {
@@ -398,6 +420,10 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		tick()
 		return 0
 	case wmHotkey:
+		if w == nextRosterHotkey {
+			nextRosterPage()
+			return 0
+		}
 		if w == emojiHotkey {
 			openEmojiPicker()
 			return 0
@@ -417,6 +443,12 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		return 0
 	case wmCommand:
 		switch w & 0xffff {
+		case scanRosterID:
+			startRosterScan()
+			return 0
+		case nextRosterID:
+			nextRosterPage()
+			return 0
 		case updateID:
 			startUpdate()
 			return 0
@@ -453,6 +485,7 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		user32.NewProc("KillTimer").Call(hwnd, 1)
 		user32.NewProc("UnregisterHotKey").Call(hwnd, hotkeyID)
 		user32.NewProc("UnregisterHotKey").Call(hwnd, emojiHotkey)
+		user32.NewProc("UnregisterHotKey").Call(hwnd, nextRosterHotkey)
 		if stream != nil {
 			stream.close()
 			stream = nil
@@ -492,7 +525,7 @@ func main() {
 		}
 	}
 	mainWindow, _, _ = createWindow.Call(0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerControl"))), uintptr(unsafe.Pointer(utf16("Telegram Speaker Overlay"))),
-		0x00CA0000, 0x80000000, 0x80000000, 540, 376, 0, 0, instance, 0)
+		0x00CA0000, 0x80000000, 0x80000000, 540, 428, 0, 0, instance, 0)
 	// WS_EX_LAYERED | TRANSPARENT | NOACTIVATE | TOOLWINDOW: mouse and
 	// keyboard input continue to go to the app underneath the speaker badges.
 	badge, _, _ = createWindow.Call(0x080800A0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerBadge"))), 0, 0x80000000, 0, 0, 1, 1, 0, 0, instance, 0)
@@ -522,6 +555,12 @@ func main() {
 	}
 	addControl(mainWindow, instance, "BUTTON", emojiCaption, 0x10000, 25, 218, 285, 34, emojiID)
 	updateButton = addControl(mainWindow, instance, "BUTTON", "به‌روزرسانی از گیت‌هاب", 0x10000, 325, 218, 178, 34, updateID)
+	scanRosterButton = addControl(mainWindow, instance, "BUTTON", "خواندن همهٔ اعضا", 0x10000, 25, 337, 234, 33, scanRosterID)
+	nextLabel := "صفحهٔ بعد اعضا"
+	if ok, _, _ := user32.NewProc("RegisterHotKey").Call(mainWindow, nextRosterHotkey, 0x4003, 'N'); ok != 0 {
+		nextLabel += " (Ctrl + Alt + N)"
+	}
+	addControl(mainWindow, instance, "BUTTON", nextLabel, 0x10000, 270, 337, 233, 33, nextRosterID)
 	statusLabel = addControl(mainWindow, instance, "STATIC", "آمادهٔ انتخاب تماس", 2, 12, 263, 490, 34, 0)
 	user32.NewProc("SetTimer").Call(mainWindow, 1, 160, 0)
 	user32.NewProc("ShowWindow").Call(mainWindow, 1)

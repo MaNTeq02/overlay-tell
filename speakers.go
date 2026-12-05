@@ -29,12 +29,12 @@ func green(c color.NRGBA) bool {
 }
 
 type participant struct {
-	avatar, name image.Rectangle
-	background   color.NRGBA
-	centerY      int
-	unit         float64 // Telegram UI scale inferred from the painted mic
-	idle, faded  bool
-	haloLevel    int // Visible halo extent (0-3); not an audio amplitude.
+	avatar, name            image.Rectangle
+	background              color.NRGBA
+	centerY                 int
+	unit                    float64 // Telegram UI scale inferred from the painted mic
+	idle, faded, unobserved bool
+	haloLevel               int // Visible halo extent (0-3); not an audio amplitude.
 }
 
 func distance(a, b color.NRGBA) int {
