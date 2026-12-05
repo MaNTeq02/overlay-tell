@@ -87,20 +87,24 @@ func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int,
 			}
 		}
 		x0, y0 := left+dp(23), top+(height-l.nameH)/2
+		opacityScale, inkThreshold := 174.0, 5.0
+		if p.faded {
+			opacityScale, inkThreshold = 75, 10
+		}
 		for y := 0; y < l.nameH; y++ {
 			for x := 0; x < l.nameW; x++ {
 				c := f.sample(p.name, (float64(x)+0.5)/float64(l.nameW), (float64(y)+0.5)/float64(l.nameH))
 				// Recover an ink mask from Telegram's background; keep coloured
 				// emoji, and render ordinary light or dark text in high contrast.
 				d := float64(distance(c, p.background))
-				if d < 5 {
+				if d < inkThreshold {
 					continue
 				}
 				ink := color.NRGBA{248, 250, 255, 255}
 				if int(max(c.R, c.G, c.B))-int(min(c.R, c.G, c.B)) > 68 && d > 85 {
 					ink = c
 				}
-				blend(dst, x0+x, y0+y, ink, clamp01(d/174))
+				blend(dst, x0+x, y0+y, ink, clamp01(d/opacityScale))
 			}
 		}
 	}

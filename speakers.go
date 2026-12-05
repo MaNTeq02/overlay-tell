@@ -33,7 +33,7 @@ type participant struct {
 	background   color.NRGBA
 	centerY      int
 	unit         float64 // Telegram UI scale inferred from the painted mic
-	idle         bool
+	idle, faded  bool
 	haloLevel    int // Visible halo extent (0-3); not an audio amplitude.
 }
 
@@ -58,6 +58,10 @@ func (f callFrame) participantAt(mic image.Rectangle) (participant, bool) {
 }
 
 func (f callFrame) readParticipant(cx, cy int, unit float64, requireStatus bool) (participant, bool) {
+	return f.readParticipantSurface(cx, cy, unit, requireStatus, false)
+}
+
+func (f callFrame) readParticipantSurface(cx, cy int, unit float64, requireStatus, faded bool) (participant, bool) {
 	s := func(n int) int { return int(math.Round(float64(n) * unit)) }
 	leftAvatar := cx > f.size.X/2
 	ax := f.size.X - 1 - cx
@@ -136,12 +140,24 @@ func (f callFrame) readParticipant(cx, cy int, unit float64, requireStatus bool)
 		}
 	}
 	ink := image.Rectangle{Min: line.Max, Max: line.Min}
+	threshold := 26
+	if faded {
+		threshold = 12
+	}
 	for y := line.Min.Y; y < line.Max.Y; y++ {
-		if f.at(line.Min.X, y) == bg && f.flatLine(line.Min.X, line.Max.X, y) {
+		rowBG := bg
+		if faded {
+			ref := avatar.Min.X - s(3)
+			if !leftAvatar {
+				ref = avatar.Max.X + s(3)
+			}
+			rowBG = f.at(ref, y)
+		}
+		if f.at(line.Min.X, y) == rowBG && f.flatLine(line.Min.X, line.Max.X, y) {
 			continue
 		}
 		for x := line.Min.X; x < line.Max.X; x++ {
-			if distance(f.at(x, y), bg) > 26 {
+			if distance(f.at(x, y), rowBG) > threshold {
 				ink.Min.X = min(ink.Min.X, x)
 				ink.Max.X = max(ink.Max.X, x+1)
 				ink.Min.Y = min(ink.Min.Y, y)
@@ -152,7 +168,7 @@ func (f callFrame) readParticipant(cx, cy int, unit float64, requireStatus bool)
 	if ink.Empty() {
 		return participant{}, false
 	}
-	return participant{avatar: avatar, name: ink.Inset(-1).Intersect(line), background: bg, centerY: cy, unit: unit, idle: !activeStatus}, true
+	return participant{avatar: avatar, name: ink.Inset(-1).Intersect(line), background: bg, centerY: cy, unit: unit, idle: !activeStatus, faded: faded}, true
 }
 
 func (f callFrame) memberSurface(photo, line image.Rectangle, photoLeft bool, unit float64) bool {

@@ -340,3 +340,64 @@ func TestSharedPreviewWithValidLookingRoster(t *testing.T) {
 		t.Fatalf("shared preview produced a member: %+v", rows)
 	}
 }
+
+// Recreate the report: a video caption exactly one row above the real
+// roster, and a third member whose microphone disappears into the fade.
+func TestVideoCaptionAndFadedMember(t *testing.T) {
+	for _, rtl := range []bool{false, true} {
+		for _, scale := range []int{1, 2} {
+			f := callFixture(scale, 0, rtl)
+			panel := color.NRGBA{25, 32, 38, 255}
+			bg := color.NRGBA{44, 50, 59, 255}
+			rect := func(x0, y0, x1, y1 int) image.Rectangle { return image.Rect(x0*scale, y0*scale, x1*scale, y1*scale) }
+			fillFrame(f, image.Rectangle{Max: f.size}, panel)
+			fillFrame(f, rect(16, 50, 364, 247), color.NRGBA{33, 38, 78, 255})
+			fillFrame(f, rect(16, 247, 364, 251), panel)
+			fillFrame(f, rect(16, 251, 364, 428), bg)
+			source := callFixture(scale, 1, rtl)
+			stride := f.size.X * 4
+			paint := func(center, original int) {
+				for y := -21 * scale; y <= 21*scale; y++ {
+					from := (original*scale+y)*stride + 24*scale*4
+					to := (center*scale+y)*stride + 24*scale*4
+					copy(f.pixels[to:to+332*scale*4], source.pixels[from:from+332*scale*4])
+				}
+			}
+			paint(225, 135)
+			paint(277, 83)
+			paint(329, 135)
+			paint(381, 135)
+			// Simulate the toolbar fade over the entire bottom row.
+			for y := 360 * scale; y < 403*scale; y++ {
+				for x := 24 * scale; x < 356*scale; x++ {
+					c := f.at(x, y)
+					fade := func(value, background uint8) uint8 {
+						return uint8((int(value) + 3*int(background)) / 4)
+					}
+					fillFrame(f, image.Rect(x, y, x+1, y+1), color.NRGBA{
+						fade(c.R, bg.R), fade(c.G, bg.G), fade(c.B, bg.B), 255,
+					})
+				}
+			}
+			circle(f, 340*scale, 441*scale, 22*scale, color.NRGBA{132, 60, 67, 255})
+			var detector voiceDetector
+			anchor := image.Pt(82*scale, 277*scale)
+			if rtl {
+				anchor.X = f.size.X - 1 - anchor.X
+			}
+			if _, ok := f.rosterPanelTop(float64(scale)); !ok {
+				t.Fatal("roster panel seam missed")
+			}
+			rows := detector.members(f, anchor, 96*scale, time.Now())
+			if len(rows) != 3 || abs(rows[0].centerY-277*scale) > 2*scale || rows[0].idle ||
+				abs(rows[2].centerY-381*scale) > 2*scale || !rows[2].idle || !rows[2].faded {
+				t.Fatalf("scale %d RTL %t: roster %+v", scale, rtl, rows)
+			}
+			fillFrame(f, rect(16, 294, 364, 428), bg)
+			rows = detector.members(f, anchor, 96*scale, time.Now())
+			if len(rows) != 1 || abs(rows[0].centerY-277*scale) > 2*scale {
+				t.Fatalf("caption leaked with one roster member: %+v", rows)
+			}
+		}
+	}
+}

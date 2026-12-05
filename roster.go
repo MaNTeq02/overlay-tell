@@ -23,6 +23,13 @@ func (v *voiceDetector) members(f callFrame, anchor image.Point, dpi int, now ti
 		columns[1+2*i] = micColumn{f.size.X - inset, unit}
 		columns[2+2*i] = micColumn{inset, unit}
 	}
+	// The compact panel paints a rounded roster below its video viewport.
+	// Find that boundary before treating any icon as a participant.
+	for _, unit := range []float64{u, float64(f.size.X) / 380} {
+		if top, ok := f.rosterPanelTop(unit); ok {
+			return v.panelMembers(f, columns, top, unit, anchor)
+		}
+	}
 	for i, col := range columns {
 		if col.unit < 0.6 || col.unit > 4 || (i != 0 && col == v.column) {
 			continue
