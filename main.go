@@ -396,6 +396,22 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 	case wmGameChanged, 0x007e, 0x001a, 0x02e0: // foreground, display, work area or DPI change
 		updateGameView(time.Now(), true)
 		return 0
+	case wmRosterAPILaunched:
+		select {
+		case event := <-rosterAPIResult:
+			if event.finished || event.err != nil {
+				setText(rosterAPIButton, rosterAPILabel)
+				user32.NewProc("EnableWindow").Call(rosterAPIButton, 1)
+			}
+			if event.err != nil {
+				updateDialog(hwnd, "اجرای فهرست مستقیم با خطا روبه‌رو شد.\n"+event.err.Error())
+			} else if !event.finished {
+				setText(rosterAPIButton, "فهرست مستقیم باز است")
+				stop("فهرست مستقیم باز شد. گروه تماس را در آن انتخاب کن.")
+			}
+		default:
+		}
+		return 0
 	case wmUpdateReady:
 		var result updateStatus
 		select {
@@ -443,6 +459,9 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		return 0
 	case wmCommand:
 		switch w & 0xffff {
+		case rosterAPIID:
+			openRosterAPI()
+			return 0
 		case scanRosterID:
 			startRosterScan()
 			return 0
@@ -525,7 +544,7 @@ func main() {
 		}
 	}
 	mainWindow, _, _ = createWindow.Call(0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerControl"))), uintptr(unsafe.Pointer(utf16("Telegram Speaker Overlay"))),
-		0x00CA0000, 0x80000000, 0x80000000, 540, 428, 0, 0, instance, 0)
+		0x00CA0000, 0x80000000, 0x80000000, 540, 469, 0, 0, instance, 0)
 	// WS_EX_LAYERED | TRANSPARENT | NOACTIVATE | TOOLWINDOW: mouse and
 	// keyboard input continue to go to the app underneath the speaker badges.
 	badge, _, _ = createWindow.Call(0x080800A0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerBadge"))), 0, 0x80000000, 0, 0, 1, 1, 0, 0, instance, 0)
@@ -561,6 +580,7 @@ func main() {
 		nextLabel += " (Ctrl + Alt + N)"
 	}
 	addControl(mainWindow, instance, "BUTTON", nextLabel, 0x10000, 270, 337, 233, 33, nextRosterID)
+	rosterAPIButton = addControl(mainWindow, instance, "BUTTON", rosterAPILabel, 0x10000, 25, 380, 478, 33, rosterAPIID)
 	statusLabel = addControl(mainWindow, instance, "STATIC", "آمادهٔ انتخاب تماس", 2, 12, 263, 490, 34, 0)
 	user32.NewProc("SetTimer").Call(mainWindow, 1, 160, 0)
 	user32.NewProc("ShowWindow").Call(mainWindow, 1)
