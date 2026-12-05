@@ -402,6 +402,16 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 	case wmGameChanged, 0x007e, 0x001a, 0x02e0: // foreground, display, work area or DPI change
 		updateGameView(time.Now(), true)
 		return 0
+	case wmRosterAPIProgress:
+		switch w {
+		case rosterWaiting:
+			setText(rosterAPIChosen, "در انتظار باز شدن پنجرهٔ ورود…")
+		case rosterVerifying, 100:
+			setText(rosterAPIChosen, "در حال بررسی فایل فهرست…")
+		default:
+			setText(rosterAPIChosen, fmt.Sprintf("در حال دانلود ابزار فهرست… %d%%", w))
+		}
+		return 0
 	case wmRosterAPILaunched:
 		select {
 		case event := <-rosterAPIResult:
@@ -419,7 +429,7 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 			if event.err != nil {
 				updateDialog(hwnd, "اجرای فهرست مستقیم با خطا روبه‌رو شد.\n"+event.err.Error())
 			} else if !event.finished {
-				setText(rosterAPIButton, "فهرست مستقیم باز است")
+				setText(rosterAPIChosen, "پنجرهٔ فهرست باز است")
 				stop("فهرست مستقیم باز شد. گروه تماس را در آن انتخاب کن.")
 				hybridBridge = event.bridge
 				if hybridBridge != nil {

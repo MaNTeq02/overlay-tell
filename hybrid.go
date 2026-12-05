@@ -56,6 +56,7 @@ type voiceBridge struct {
 	port, token string
 	cancel      context.CancelFunc
 	queue       chan voiceFrame
+	ready       chan struct{}
 	latest      voiceFrame // mutated only by the Windows UI thread
 }
 
@@ -71,7 +72,7 @@ func startVoiceBridge() (*voiceBridge, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	b := &voiceBridge{port: port, token: hex.EncodeToString(secret[:]), cancel: cancel, queue: make(chan voiceFrame, 1)}
+	b := &voiceBridge{port: port, token: hex.EncodeToString(secret[:]), cancel: cancel, queue: make(chan voiceFrame, 1), ready: make(chan struct{})}
 	go b.serve(ctx, listener)
 	return b, nil
 }
@@ -97,6 +98,15 @@ func (b *voiceBridge) send(ctx context.Context, conn net.Conn) {
 	line, err := bufio.NewReader(io.LimitReader(conn, 128)).ReadString('\n')
 	if err != nil || subtle.ConstantTimeCompare([]byte(line), []byte(b.token+"\n")) != 1 {
 		return
+	}
+	conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.WriteString(conn, "READY\n"); err != nil {
+		return
+	}
+	select {
+	case <-b.ready:
+	default:
+		close(b.ready)
 	}
 	encoder := json.NewEncoder(conn)
 	for {

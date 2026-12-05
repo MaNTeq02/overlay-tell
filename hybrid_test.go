@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -44,7 +45,17 @@ func TestHybridVoiceBridgeKeepsLatestFrameAndAuthenticates(t *testing.T) {
 	bridge.pick(v)
 	conn := open()
 	fmt.Fprintln(conn, bridge.token)
-	decode := json.NewDecoder(conn)
+	reader := bufio.NewReader(conn)
+	line, err := reader.ReadString('\n')
+	if err != nil || line != "READY\n" {
+		t.Fatalf("handshake %q (%v)", line, err)
+	}
+	select {
+	case <-bridge.ready:
+	case <-time.After(time.Second):
+		t.Fatal("readiness was not reported")
+	}
+	decode := json.NewDecoder(reader)
 	var frame voiceFrame
 	if err := decode.Decode(&frame); err != nil {
 		t.Fatal(err)

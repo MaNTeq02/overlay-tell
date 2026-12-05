@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -17,7 +16,10 @@ import (
 const (
 	rosterAPIID         = 128
 	wmRosterAPILaunched = wmUpdateReady + 1
+	wmRosterAPIProgress = wmUpdateProgress + 1
 	rosterAPILabel      = "فهرست مستقیم تلگرام (بدون خواندن تصویر)"
+	rosterVerifying     = 101
+	rosterWaiting       = 102
 )
 
 //go:embed roster_api_packages.json
@@ -25,6 +27,7 @@ var rosterAPIPackages []byte
 
 var (
 	rosterAPIButton uintptr
+	rosterAPIChosen uintptr
 	rosterAPIResult = make(chan rosterAPIEvent, 2)
 )
 
@@ -35,80 +38,128 @@ type rosterAPIEvent struct {
 }
 
 func openRosterAPI(hybrid bool) {
+	rosterAPIChosen = rosterAPIButton
+	if hybrid {
+		rosterAPIChosen = hybridButton
+	}
 	user32.NewProc("EnableWindow").Call(rosterAPIButton, 0)
 	user32.NewProc("EnableWindow").Call(hybridButton, 0)
-	setText(rosterAPIButton, "در حال آماده‌سازی فهرست مستقیم…")
+	setText(rosterAPIChosen, "در حال بررسی فایل فهرست…")
 	hwnd := mainWindow
 	go func() {
 		post := func(event rosterAPIEvent) {
 			rosterAPIResult <- event
 			postFrame.Call(hwnd, wmRosterAPILaunched, 0, 0)
 		}
-		cmd, bridge, err := launchRosterAPI(hybrid)
-		post(rosterAPIEvent{err: err, bridge: bridge})
-		if err == nil {
-			err = cmd.Wait()
-			if bridge != nil {
-				bridge.cancel()
-			}
-			post(rosterAPIEvent{finished: true, err: err, bridge: bridge})
+		progress := func(step uintptr) { postFrame.Call(hwnd, wmRosterAPIProgress, step, 0) }
+		path, err := prepareRosterAPI(progress)
+		if err != nil {
+			post(rosterAPIEvent{err: fmt.Errorf("آماده‌سازی فایل فهرست: %w", err)})
+			return
 		}
+		progress(rosterWaiting)
+		bridge, exited, err := startRosterAPI(path, hybrid)
+		if err != nil {
+			post(rosterAPIEvent{err: err})
+			return
+		}
+		post(rosterAPIEvent{bridge: bridge})
+		err = <-exited
+		if bridge != nil {
+			bridge.cancel()
+		}
+		post(rosterAPIEvent{finished: true, err: err, bridge: bridge})
 	}()
 }
 
-func launchRosterAPI(hybrid bool) (*exec.Cmd, *voiceBridge, error) {
+func prepareRosterAPI(progress func(uintptr)) (string, error) {
 	var index struct {
 		Revision string                  `json:"revision"`
 		Assets   map[string]releaseAsset `json:"assets"`
 	}
 	if err := json.Unmarshal(rosterAPIPackages, &index); err != nil {
-		return nil, nil, err
+		return "", err
 	}
 	asset, ok := index.Assets[runtime.GOARCH]
 	if !ok {
-		return nil, nil, errors.New("direct roster unavailable for this Windows architecture")
+		return "", errors.New("direct roster unavailable for this Windows architecture")
 	}
-	// The revision and SHA-256 come from the application build, not from
-	// response headers or a mutable executable URL.
 	asset.URL = "https://raw.githubusercontent.com/" + releaseRepo + "/" + index.Revision + "/downloads/" + asset.Name
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
 	root, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	cache := filepath.Join(root, "TelegramSpeakerOverlay", "tools", index.Revision)
+	if path := localRosterPackage(asset, filepath.Dir(exe), cache); path != "" {
+		return path, nil
+	}
+	if err = os.MkdirAll(cache, 0700); err != nil {
+		return "", err
+	}
+	stage, err := os.MkdirTemp(cache, "download-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(stage)
+	payload := filepath.Join(stage, asset.Name)
+	previous := uintptr(101)
+	onDownload := func(received int64) {
+		percent := uintptr(min(100, 100*received/asset.Size))
+		if percent != previous {
+			previous = percent
+			progress(percent)
+		}
+	}
+	onDownload(0)
+	if err = asset.downloadProgress(http.DefaultClient, payload, onDownload, 25*time.Second); err != nil {
+		return "", err
+	}
+	progress(rosterVerifying)
+	path := filepath.Join(cache, asset.Name)
+	if err = os.Rename(payload, path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func startRosterAPI(path string, hybrid bool) (*voiceBridge, <-chan error, error) {
+	bridge, err := startVoiceBridge()
 	if err != nil {
 		return nil, nil, err
 	}
-	dir := filepath.Join(root, "TelegramSpeakerOverlay", "tools", index.Revision)
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return nil, nil, err
-	}
-	path := filepath.Join(dir, asset.Name)
-	if data, err := os.ReadFile(path); err != nil || int64(len(data)) != asset.Size || fmt.Sprintf("sha256:%x", sha256.Sum256(data)) != asset.Digest {
-		stage, err := os.MkdirTemp(dir, "download-")
-		if err != nil {
-			return nil, nil, err
-		}
-		defer os.RemoveAll(stage)
-		payload := filepath.Join(stage, asset.Name)
-		if err = asset.download(&http.Client{Timeout: 90 * time.Second}, payload); err != nil {
-			return nil, nil, err
-		}
-		if err = os.Rename(payload, path); err != nil {
-			return nil, nil, err
-		}
-	}
-	var bridge *voiceBridge
-	var args []string
+	portArg, tokenArg := "--ready-port", "--ready-token"
 	if hybrid {
-		bridge, err = startVoiceBridge()
-		if err != nil {
-			return nil, nil, err
-		}
-		args = []string{"--visual-port", bridge.port, "--visual-token", bridge.token}
+		portArg, tokenArg = "--visual-port", "--visual-token"
 	}
-	cmd := exec.Command(path, args...)
+	cmd := exec.Command(path, portArg, bridge.port, tokenArg, bridge.token)
 	if err = cmd.Start(); err != nil {
-		if bridge != nil {
-			bridge.cancel()
-		}
+		bridge.cancel()
 		return nil, nil, err
 	}
-	return cmd, bridge, nil
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	timer := time.NewTimer(45 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-bridge.ready:
+		if !hybrid {
+			bridge.cancel()
+			return nil, exited, nil
+		}
+		return bridge, exited, nil
+	case err := <-exited:
+		bridge.cancel()
+		if err != nil {
+			return nil, nil, fmt.Errorf("پنجرهٔ ورود باز نشد (%w)", err)
+		}
+		return nil, nil, errors.New("برنامهٔ فهرست پیش از باز شدن پنجرهٔ ورود بسته شد.")
+	case <-timer.C:
+		bridge.cancel()
+		cmd.Process.Kill()
+		return nil, nil, errors.New("پنجرهٔ ورود پس از ۴۵ ثانیه آماده نشد. دوباره روی دکمه بزن.")
+	}
 }
