@@ -12,10 +12,13 @@ import tkinter as tk
 from tkinter import simpledialog, ttk
 
 import qrcode
+from python_socks import ProxyError, ProxyConnectionError, ProxyTimeoutError
 from telethon import TelegramClient, errors, events, types
 
 from call_data import LiveRoster, Member, Roster, call_for, read_roster
 from hybrid import listen_to_capture, match_voice, portrait_signature
+from network import default_route, failure_text
+from proxy_dialog import ProxyDialog
 
 
 SESSION_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TelegramRosterAPI"
@@ -57,22 +60,37 @@ class TelegramSource:
         if not future.cancelled() and future.exception() is not None:
             self.events.put(("error", str(future.exception())))
 
-    async def connect(self, api_id, api_hash):
+    async def connect(self, api_id, api_hash, route):
+        proxy = route.telethon_proxy()
         if self.client:
             await self.client.disconnect()
         SESSION_DIR.mkdir(parents=True, exist_ok=True)
-        self.client = TelegramClient(
-            str(SESSION_DIR / "roster"), api_id, api_hash,
+        client = TelegramClient(
+            str(SESSION_DIR / "roster"), api_id, api_hash, proxy=proxy,
             device_model="Telegram Roster Overlay", flood_sleep_threshold=0,
+            timeout=8, connection_retries=1,
         )
-        await self.client.connect()
-        if not await self.client.is_user_authorized():
-            await self.login()
+        self.client = client
+        try:
+            await asyncio.wait_for(client.connect(), timeout=22)
+            self.events.put(("connection_note", "ارتباط برقرار شد. در حال بررسی ورود…"))
+            if not await asyncio.wait_for(client.is_user_authorized(), timeout=20):
+                await self.login()
+        except (OSError, ProxyError, ProxyConnectionError, ProxyTimeoutError):
+            await client.disconnect()
+            self.client = None
+            self.events.put(("error", failure_text(route)))
+            return
+        except errors.ApiIdInvalidError:
+            await client.disconnect()
+            self.client = None
+            self.events.put(("error", "تلگرام API ID یا API Hash را نپذیرفت. مقادیر صفحهٔ توسعهٔ API را بررسی کن."))
+            return
         self.events.put(("connected", None))
         await self.refresh_groups()
 
     async def login(self):
-        qr = await self.client.qr_login()
+        qr = await asyncio.wait_for(self.client.qr_login(), timeout=20)
         for attempt in range(3):
             self.events.put(("qr", qr.url))
             try:
@@ -81,7 +99,7 @@ class TelegramSource:
                 return
             except asyncio.TimeoutError:
                 if attempt < 2:
-                    await qr.recreate()
+                    await asyncio.wait_for(qr.recreate(), timeout=20)
             except errors.SessionPasswordNeededError:
                 answer = self.loop.create_future()
                 self.events.put(("password", answer))
@@ -243,6 +261,7 @@ class App:
         root.title("اورلی ترکیبی تماس تلگرام" if self.hybrid else "فهرست مستقیم تماس تلگرام")
         root.minsize(515, 310)
         root.protocol("WM_DELETE_WINDOW", self.close)
+        self.route = default_route()
         self.side = tk.StringVar(value="راست")
         self.count = tk.StringVar()
         self.note = tk.StringVar(value="برای اتصال، API ID و API Hash برنامهٔ تلگرام خودت را وارد کن.")
@@ -257,6 +276,9 @@ class App:
         self.api_hash.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(12, 0))
         self.connect_button = ttk.Button(panel, text="اتصال با QR", command=self.connect)
         self.connect_button.grid(row=2, column=2, sticky="e", pady=8)
+        self.route_button = ttk.Button(panel, text=self.route_caption(), command=self.choose_route)
+        self.route_button.grid(row=2, column=0, columnspan=2, sticky="w", pady=8)
+
         self.group_ids = []
         self.groups = ttk.Combobox(panel, state="readonly", width=40)
         self.groups.grid(row=3, column=0, columnspan=2, sticky="ew")
@@ -302,6 +324,16 @@ class App:
         threading.Thread(target=listen_to_capture, args=(port, token, self.events, self.hybrid),
                          daemon=True).start()
 
+    def route_caption(self):
+        return f"تنظیمات اتصال • {self.route.label}"
+
+    def choose_route(self):
+        choice = ProxyDialog(self.root, self.route).result
+        if choice is not None:
+            self.route = choice
+            self.route_button.configure(text=self.route_caption())
+            self.note.set("مسیر اتصال انتخاب شد. برای ادامه «اتصال با QR» را بزن.")
+
     def connect(self):
         raw_id, api_hash = self.api_id.get().strip(), self.api_hash.get().strip()
         try:
@@ -313,8 +345,9 @@ class App:
             self.note.set("API ID و API Hash معتبر را از my.telegram.org وارد کن.")
             return
         self.connect_button.state(["disabled"])
-        self.note.set("در حال اتصال به تلگرام…")
-        self.source.submit(self.source.connect(api_id, api_hash))
+        self.route_button.state(["disabled"])
+        self.note.set(f"در حال اتصال به تلگرام از مسیر {self.route.label}…")
+        self.source.submit(self.source.connect(api_id, api_hash, self.route))
 
     def select(self, _):
         index = self.groups.current()
@@ -419,9 +452,12 @@ class App:
                     self.close_qr()
                     password = simpledialog.askstring("تلگرام", "رمز دومرحله‌ای تلگرام", show="•", parent=self.root)
                     self.source.loop.call_soon_threadsafe(data.set_result, password)
+                elif kind == "connection_note":
+                    self.note.set(data)
                 elif kind == "error":
                     self.close_qr()
                     self.connect_button.state(["!disabled"])
+                    self.route_button.state(["!disabled"])
                     self.note.set(data)
                 elif kind == "connected":
                     self.close_qr()
