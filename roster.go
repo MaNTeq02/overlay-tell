@@ -12,7 +12,7 @@ func (v *voiceDetector) members(f callFrame, anchor image.Point, dpi int, now ti
 	if f.size.X < 80 || f.size.Y < 24 || !anchor.In(image.Rectangle{Max: f.size}) {
 		return nil
 	}
-	start := max(0, anchor.Y-35*dpi/96)
+	start := 0
 	if v.column.unit > 0 {
 		if rows := f.scanColumn(v.column, start, true, true); len(rows) > 0 {
 			return rows
@@ -37,8 +37,51 @@ func (v *voiceDetector) members(f callFrame, anchor image.Point, dpi int, now ti
 	}
 	// Full discovery can recover an unusual column position or Telegram zoom.
 	rows := v.detect(f, anchor, dpi, now)
+	if len(rows) > 0 && v.column.unit > 0 {
+		if all := f.scanColumn(v.column, start, true, true); len(all) >= len(rows) {
+			return all
+		}
+	}
 	for i := range rows {
 		rows[i].idle = false
 	}
 	return rows
+}
+
+// A centered in-call message can cover the trailing part of a name band.
+// Keep the visible name prefix on the avatar side of the message.
+func (f callFrame) trimCoveredNames(rows []participant, chat []image.Rectangle) {
+	for i, p := range rows {
+		r := p.name
+		for _, bubble := range chat {
+			if !r.Overlaps(bubble) {
+				continue
+			}
+			if p.avatar.Min.X < f.size.X/2 {
+				r.Max.X = min(r.Max.X, bubble.Min.X)
+			} else {
+				r.Min.X = max(r.Min.X, bubble.Max.X)
+			}
+		}
+		if r == p.name {
+			continue
+		}
+		var ink image.Rectangle
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			for x := r.Min.X; x < r.Max.X; x++ {
+				if distance(f.at(x, y), p.background) > 26 {
+					ink = ink.Union(image.Rect(x, y, x+1, y+1))
+				}
+			}
+		}
+		if !ink.Empty() {
+			rows[i].name = ink.Inset(-1).Intersect(r)
+		} else {
+			// A fully obscured name has no readable glyphs. Sample one row
+			// background pixel so the avatar and speaking ring remain visible.
+			pt := image.Pt(p.avatar.Min.X, p.avatar.Min.Y)
+			rows[i].name = image.Rectangle{Min: pt, Max: pt.Add(image.Pt(1, 1))}
+			rows[i].background = f.at(pt.X, pt.Y)
+		}
+	}
 }

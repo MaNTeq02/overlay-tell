@@ -218,7 +218,7 @@ func (f callFrame) speakers(anchor image.Point, dpi int) []participant {
 	if f.size.X < 80 || f.size.Y < 24 || len(f.pixels)/4/f.size.X < f.size.Y || !anchor.In(image.Rectangle{Max: f.size}) {
 		return nil
 	}
-	start := max(0, anchor.Y-35*dpi/96)
+	start := 0
 	edge := min(f.size.X/3, 96*dpi/96)
 	// The pointer selects the window and list start, not its handedness. A
 	// green detail in a portrait can also look like a mic; on the real mic's

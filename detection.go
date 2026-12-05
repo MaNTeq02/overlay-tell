@@ -61,6 +61,20 @@ func (f callFrame) scanColumn(col micColumn, start int, learned, all bool) []par
 		}
 		// Under the compact layout the name begins about 11 units from the
 		// portrait. This guards against an avatar at the opposite edge.
+		// A screen-share tile can contain miniature microphone-like shapes.
+		// Real compact-list rows have an even background on either side of
+		// the action icon, including when a vertical fade covers the row.
+		matching := 0
+		for _, dy := range []int{-6, -2, 2, 6} {
+			y := p.centerY + scaled(dy, col.unit)
+			if distance(f.at(left, y), f.at(right, y)) < 12 &&
+				distance(f.at(left, y), f.at(left+s(2), y)) < 12 {
+				matching++
+			}
+		}
+		if matching < 3 {
+			return
+		}
 		gap := p.name.Min.X - p.avatar.Max.X
 		if cx < f.size.X/2 {
 			gap = p.avatar.Min.X - p.name.Max.X
@@ -132,7 +146,7 @@ func (f callFrame) scanColumn(col micColumn, start int, learned, all bool) []par
 	return result
 }
 func (v *voiceDetector) detect(f callFrame, anchor image.Point, dpi int, now time.Time) []participant {
-	start := max(0, anchor.Y-35*dpi/96)
+	start := 0
 	var fast []participant
 	if v.column.unit > 0 {
 		fast = f.columnSpeakers(v.column, start, true)

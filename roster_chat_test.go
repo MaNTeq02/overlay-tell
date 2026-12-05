@@ -167,3 +167,31 @@ func TestMessagesOverDenseListeningRoster(t *testing.T) {
 		t.Fatal("incorrect message crop", m)
 	}
 }
+
+func TestFiveMembersAboveSelection(t *testing.T) {
+	f := callFixture(1, 2, false)
+	for i := 2; i < 5; i++ {
+		copy(f.pixels[(57+i*52)*380*4:], f.pixels[57*380*4:109*380*4])
+	}
+	var d voiceDetector
+	for _, y := range []int{135, 291, 83} {
+		rows := d.members(f, image.Pt(84, y), 96, time.Now())
+		if len(rows) != 5 || !rows[0].idle || rows[1].idle {
+			t.Fatal("missing or misclassified row", y, rows)
+		}
+	}
+}
+
+func TestMessageAcrossName(t *testing.T) {
+	f, bottom := chatFixture(false)
+	row := callFixture(1, 0, false)
+	copy(f.pixels[(bottom-35)*380*4:], row.pixels[57*380*4:109*380*4])
+	bubble := paintedMessage(f, bottom, true)
+	var d voiceDetector
+	rows := d.members(f, image.Pt(82, 83), 96, time.Now())
+	f.trimCoveredNames(rows, []image.Rectangle{bubble})
+	p := rows[len(rows)-1]
+	if p.centerY < bottom-30 || p.name.Overlaps(bubble) || !image.Pt(82, p.centerY-10).In(p.name) {
+		t.Fatal("message leaked into name", p)
+	}
+}

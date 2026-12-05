@@ -189,7 +189,7 @@ func selectCall() {
 	window, _, _ := user32.NewProc("GetAncestor").Call(under, 2)
 	selected := telegramWindow(window)
 	if selected.pid == 0 {
-		stop("ماوس را روی ردیف نفر اول در پنجرهٔ Telegram Desktop ببر و دوباره امتحان کن.")
+		stop("ماوس را روی ردیف یکی از اعضا در پنجرهٔ Telegram Desktop ببر و دوباره امتحان کن.")
 		return
 	}
 	s, err := startCapture(window)
@@ -305,6 +305,7 @@ func tick() {
 	messages = nil
 	if controls, ok := frame.controls(layoutUnit); ok {
 		messages = frame.messageBubbles(controls, displayed)
+		frame.trimCoveredNames(displayed, messages)
 	}
 	if len(displayed) == 0 && len(messages) == 0 {
 		hideBadge()
@@ -430,7 +431,7 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 				stop("نمایش متوقف شد.")
 			} else {
 				deadline = time.Now().Add(4 * time.Second)
-				status("حالا ماوس را روی اسم اولین نفر در فهرست تماس نگه دار.")
+				status("حالا ماوس را روی اسم یکی از اعضا در فهرست تماس نگه دار.")
 			}
 		}
 		return 0
@@ -490,7 +491,7 @@ func main() {
 	}
 
 	ok, _, _ := user32.NewProc("RegisterHotKey").Call(mainWindow, hotkeyID, 0x4003, 'T')
-	addControl(mainWindow, instance, "STATIC", "ماوس را روی اسم اولین نفر در فهرست تماس گروهی ببر.", 2, 12, 16, 490, 28, 0)
+	addControl(mainWindow, instance, "STATIC", "ماوس را روی اسم یکی از اعضا در فهرست تماس گروهی ببر.", 2, 12, 16, 490, 28, 0)
 	hint := "همان‌جا Ctrl + Alt + T را بزن. برای توقف دوباره همین کلیدها را بزن."
 	if ok == 0 {
 		hint = "میان‌بر در دسترس نیست. از دکمهٔ انتخاب تماس استفاده کن."
