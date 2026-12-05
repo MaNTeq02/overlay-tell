@@ -316,3 +316,14 @@ func TestFiveSixCameraGrid(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedDesktopCaption(t *testing.T) {
+	f := callFixture(1, 2, false)
+	// A rectangular application preview beside caption text on a flat desktop.
+	fillFrame(f, image.Rect(26, 62, 68, 104), color.NRGBA{75, 81, 98, 255})
+	var d voiceDetector
+	rows := d.members(f, image.Pt(82, 135), 96, time.Now())
+	if len(rows) != 1 || abs(rows[0].centerY-135) > 2 || rows[0].idle {
+		t.Fatalf("caption leaked into roster: %v", rows)
+	}
+}

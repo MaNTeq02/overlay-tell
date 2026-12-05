@@ -180,6 +180,20 @@ func (f callFrame) memberSurface(photo, line image.Rectangle, photoLeft bool, un
 	if clearLines < 2 {
 		return false
 	}
+	// A shared desktop can have flat scanlines and a real mic caption.
+	// Check that the surrounding row is visible in the portrait corners.
+	corners := 0
+	inset := max(1, scaled(2, unit))
+	for _, y := range []int{photo.Min.Y + inset, photo.Max.Y - 1 - inset} {
+		for _, x := range []int{photo.Min.X + inset, photo.Max.X - 1 - inset} {
+			if distance(f.at(x, y), f.at(refX, y)) <= 18 {
+				corners++
+			}
+		}
+	}
+	if corners < 3 {
+		return false
+	}
 	// The photo must stand out from the row somewhere in its interior.
 	ink := 0
 	for j := 1; j <= 3; j++ {

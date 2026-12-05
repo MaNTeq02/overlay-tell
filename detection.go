@@ -39,13 +39,15 @@ func (f callFrame) scanColumn(col micColumn, start int, learned, all bool) []par
 	var result []participant
 	top, last := -1, 0
 	lowX, highX := f.size.X, 0
-	ink, tint, strong := 0, 0, 0
+	ink, tint, strong, white := 0, 0, 0, 0
 	finish := func() {
 		h, w := last-top+1, highX-lowX+1
 		if h < s(12) || h > s(24) || w < s(7) || w > s(23) || ink*10 > h*w*8 {
 			return
 		}
-		if abs(lowX+highX-2*cx) > s(9) {
+		// A video caption uses a white microphone over a dark scrim.
+		// Compact roster microphones are gray or tinted with speaking activity.
+		if white*2 > ink || abs(lowX+highX-2*cx) > s(9) {
 			return
 		}
 		// In a known column a distinctly green mic is enough while the text
@@ -120,6 +122,9 @@ func (f callFrame) scanColumn(col micColumn, start int, learned, all bool) []par
 			}
 			found = true
 			ink++
+			if min(c.R, c.G, c.B) > 205 && max(c.R, c.G, c.B)-min(c.R, c.G, c.B) < 12 {
+				white++
+			}
 			lowX = min(lowX, x)
 			highX = max(highX, x)
 			if emergingGreen(c) {
@@ -142,6 +147,7 @@ func (f callFrame) scanColumn(col micColumn, start int, learned, all bool) []par
 			ink = 0
 			tint = 0
 			strong = 0
+			white = 0
 		}
 	}
 	if top >= 0 {
