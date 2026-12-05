@@ -17,6 +17,7 @@ class Roster:
     listeners_hidden: bool = False
     incomplete: bool = False
     version: int = field(default=0, compare=False)
+    portrait_entities: dict = field(default_factory=dict, compare=False, repr=False)
 
 
 def display_name(entity):
@@ -37,6 +38,7 @@ async def read_roster(client, call):
     if not isinstance(head.call, types.GroupCall):
         return Roster()
     entities = {}
+    portrait_entities = {}
     participants = {}
     visited = set()
     page = head
@@ -48,7 +50,10 @@ async def read_roster(client, call):
         for entity in (*page.users, *page.chats):
             name = display_name(entity)
             if name:
-                entities[utils.get_peer_id(entity)] = name
+                peer = utils.get_peer_id(entity)
+                entities[peer] = name
+                if getattr(getattr(entity, "photo", None), "photo_id", None):
+                    portrait_entities[peer] = entity
         for p in page.participants:
             peer = utils.get_peer_id(p.peer)
             if p.left:
@@ -73,6 +78,7 @@ async def read_roster(client, call):
         hidden,
         incomplete or count > len(participants),
         head.call.version,
+        {peer: entity for peer, entity in portrait_entities.items() if peer in participants},
     )
 
 

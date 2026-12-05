@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import ctypes
 from ctypes import wintypes
@@ -13,6 +14,7 @@ import qrcode
 from telethon import TelegramClient, errors, events, types
 
 from call_data import LiveRoster, Member, Roster, call_for, read_roster
+from hybrid import listen_to_capture, match_voice, portrait_signature
 
 
 SESSION_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TelegramRosterAPI"
@@ -36,8 +38,9 @@ def click_through(window):
 
 
 class TelegramSource:
-    def __init__(self, events):
+    def __init__(self, events, hybrid):
         self.events = events
+        self.hybrid = hybrid
         self.loop = asyncio.new_event_loop()
         self.client = None
         self.groups = []
@@ -112,11 +115,29 @@ class TelegramSource:
         self.events.put(("roster", (generation, name, Roster())))
         self.watch_task = asyncio.create_task(self.watch(generation, name, entity))
 
+    async def load_portraits(self, client, entities, generation, cache):
+        for peer, entity in entities.items():
+            key = (peer, entity.photo.photo_id)
+            if key in cache:
+                continue
+            try:
+                blob = await client.download_profile_photo(entity, file=bytes, download_big=False)
+                signature = portrait_signature(blob) if blob else None
+            except errors.FloodWaitError as exc:
+                await asyncio.sleep(max(1, exc.seconds))
+                return
+            except (OSError, ValueError, errors.RPCError):
+                continue
+            cache.add(key)
+            self.events.put(("portrait", (generation, peer, signature)))
+
     async def watch(self, generation, name, entity):
         client = self.client
         call = None
         state = None
         refresh = asyncio.Event()
+        portrait_job = None
+        portrait_cache = set()
         listener = events.Raw(types=types.UpdateGroupCallParticipants)
 
         async def on_participants(update):
@@ -152,6 +173,10 @@ class TelegramSource:
                     if state.finish_refresh(roster):
                         refresh.set()
                     self.events.put(("roster", (generation, name, state.roster)))
+                    if self.hybrid and (portrait_job is None or portrait_job.done()):
+                        portrait_job = asyncio.create_task(self.load_portraits(
+                            client, state.roster.portrait_entities, generation, portrait_cache,
+                        ))
                     if state.roster.reported_count == 0 and not state.roster.members:
                         call = None
                         state = None
@@ -179,6 +204,8 @@ class TelegramSource:
                     self.events.put(("note", (generation, f"خواندن تماس متوقف شد. {exc}")))
                     return
         finally:
+            if portrait_job:
+                portrait_job.cancel()
             client.remove_event_handler(on_participants, listener)
 
     async def shutdown(self):
@@ -189,10 +216,22 @@ class TelegramSource:
 
 
 class App:
-    def __init__(self, root):
+    def __init__(self, root, port=None, token=None):
         self.root = root
         self.events = SimpleQueue()
-        self.source = TelegramSource(self.events)
+        self.hybrid = port is not None
+        self.source = TelegramSource(self.events, self.hybrid)
+        self.portraits = {}
+        self.manual = {}
+        self.manual_peer = None
+        self.voice_epoch = None
+        self.ignored_epoch = None
+        self.last_pick = 0
+        self.local_rows = []
+        self.voice_labels = {}
+        self.voice_note = tk.StringVar(value="گروه را انتخاب کن، سپس همان تماس را در اورلی Go انتخاب کن.")
+        if self.hybrid:
+            threading.Thread(target=listen_to_capture, args=(port,token,self.events), daemon=True).start()
         self.generation = 0
         self.roster = Roster()
         self.call_name = ""
@@ -201,7 +240,7 @@ class App:
         self.qr_window = None
         self.qr_image = None
         self.poll_id = None
-        root.title("فهرست مستقیم تماس تلگرام")
+        root.title("اورلی ترکیبی تماس تلگرام" if self.hybrid else "فهرست مستقیم تماس تلگرام")
         root.minsize(515, 310)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.side = tk.StringVar(value="راست")
@@ -237,6 +276,13 @@ class App:
         ttk.Label(panel, textvariable=self.note, wraplength=500, justify="right", anchor="e").grid(
             row=6, column=0, columnspan=3, sticky="ew", pady=4,
         )
+        if self.hybrid:
+            self.manual_ids = []
+            self.manual_choices = ttk.Combobox(panel, state="readonly", width=39)
+            self.manual_choices.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+            ttk.Button(panel, text="تطبیق دستی", command=self.arm_manual).grid(row=7, column=2, padx=(8, 0))
+            ttk.Label(panel, textvariable=self.voice_note, wraplength=500, justify="right",
+                      anchor="e").grid(row=8, column=0, columnspan=3, sticky="ew", pady=6)
         self.overlay = tk.Toplevel(root)
         self.overlay.withdraw()
         self.overlay.overrideredirect(True)
@@ -265,7 +311,52 @@ class App:
         index = self.groups.current()
         if index >= 0:
             self.note.set("در حال خواندن تماس…")
+            if self.hybrid:
+                self.ignored_epoch = self.voice_epoch
+                self.manual.clear()
+                self.manual_peer = None
+                self.local_rows = []
+                self.voice_note.set("همان تماس را با Ctrl + Alt + T در اورلی Go انتخاب کن.")
+                self.refresh_voice()
             self.source.submit(self.source.select(self.group_ids[index]))
+
+    def arm_manual(self):
+        index = self.manual_choices.current()
+        if 0 <= index < len(self.manual_ids):
+            self.manual_peer = self.manual_ids[index]
+            self.voice_note.set("ماوس را روی ردیف همین عضو در تلگرام ببر و Ctrl + Alt + J را بزن.")
+
+    def receive_voice(self, data):
+        epoch = data["epoch"]
+        if epoch != self.voice_epoch:
+            self.manual.clear()
+            self.voice_epoch = epoch
+            self.last_pick = 0
+        if epoch == self.ignored_epoch:
+            return
+        self.local_rows = data.get("rows") or []
+        if data.get("pick") and data["pick_serial"] > self.last_pick:
+            self.last_pick = data["pick_serial"]
+            if self.manual_peer is not None:
+                self.manual[self.manual_peer] = data["pick"]
+                self.manual_peer = None
+        self.refresh_voice()
+
+    def refresh_voice(self):
+        if not self.hybrid:
+            return
+        member_ids = {m.peer_id for m in self.roster.members}
+        match = match_voice(member_ids,self.portraits,self.manual,self.local_rows)
+        for peer, (label, muted) in self.voice_labels.items():
+            observed = match.get(peer)
+            if observed is True:
+                label.configure(text="●",fg="#46d599")
+            elif observed is False:
+                label.configure(text="⊘" if muted else "●",fg=DIM)
+            else:
+                label.configure(text="⊘" if muted else "◌",fg=DIM)
+        if self.manual_peer is None and self.local_rows:
+            self.voice_note.set(f"{len(match)} عضو به نشانگر صحبت وصل است. ◌ یعنی تطبیق تصویری تأیید نشده.")
 
     def show_qr(self, url):
         self.close_qr()
@@ -295,7 +386,18 @@ class App:
         try:
             while True:
                 kind, data = self.events.get_nowait()
-                if kind == "qr":
+                if kind == "voice":
+                    self.receive_voice(data)
+                elif kind == "voice_closed":
+                    self.local_rows = []
+                    self.refresh_voice()
+                    self.voice_note.set("اتصال به تشخیص‌گر Go بسته شد.")
+                elif kind == "portrait":
+                    generation, peer, photo = data
+                    if generation == self.generation:
+                        self.portraits[peer] = photo
+                        self.refresh_voice()
+                elif kind == "qr":
                     self.show_qr(data)
                 elif kind == "close_qr":
                     self.close_qr()
@@ -328,6 +430,7 @@ class App:
                     if generation != self.generation:
                         self.offset = 0
                         self.generation = generation
+                        self.portraits.clear()
                     if (name, roster) != (self.call_name, self.roster) or (roster.members and not self.overlay.winfo_ismapped()):
                         self.call_name, self.roster = name, roster
                         self.draw()
@@ -350,6 +453,13 @@ class App:
         for child in self.overlay.winfo_children():
             child.destroy()
         members = self.roster.members
+        self.voice_labels = {}
+        if self.hybrid:
+            selected = self.manual_choices.get()
+            self.manual_ids = [member.peer_id for member in members]
+            self.manual_choices["values"] = [f"{m.name} ({m.peer_id})" for m in members]
+            if selected not in self.manual_choices["values"]:
+                self.manual_choices.set("")
         if not members:
             self.overlay.withdraw()
             self.count.set("عضوی برای نمایش دریافت نشده.")
@@ -370,7 +480,9 @@ class App:
             frame.pack(fill="x", padx=5, pady=(0, 3))
             frame.pack_propagate(False)
             title = "●" if not member.muted else "⊘"
-            tk.Label(frame, text=title, bg=CARD, fg=DIM, width=3).pack(side="right", fill="y")
+            marker = tk.Label(frame, text=title, bg=CARD, fg=DIM, width=3)
+            marker.pack(side="right", fill="y")
+            self.voice_labels[member.peer_id] = (marker, member.muted)
             tk.Label(frame, text=name, bg=CARD, fg=TEXT, anchor="e",
                      font=("Segoe UI", 10)).pack(side="right", fill="both", expand=True)
         x = screen_w - width - 16 if self.side.get() == "راست" else 16
@@ -379,6 +491,7 @@ class App:
         self.overlay.deiconify()
         self.overlay.lift()
         click_through(self.overlay)
+        self.refresh_voice()
 
     def close(self):
         if self.poll_id:
@@ -410,9 +523,14 @@ def smoke_test(root, app):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--visual-port", type=int)
+    parser.add_argument("--visual-token")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
     root = tk.Tk()
-    app = App(root)
-    if "--self-test" in sys.argv[1:]:
+    app = App(root, args.visual_port, args.visual_token)
+    if args.self_test:
         smoke_test(root, app)
     else:
         root.mainloop()
