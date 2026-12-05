@@ -136,6 +136,13 @@ func (f callFrame) lastBubble(bottom int, u float64, people []participant) (imag
 	minX, maxX := right, left
 	top, lastInk, blank := bottom, -1, 0
 	for y := bottom - 1; y >= max(s(50), bottom-s(260)); y-- {
+		if f.flatLine(left, right, y) {
+			blank++
+			if (lastInk < 0 && blank > s(8)) || (lastInk >= 0 && blank > s(6)) {
+				break
+			}
+			continue
+		}
 		bg := f.at(left, y)
 		// Select the majority of five widely spaced samples on this line.
 		samples := [5]color.NRGBA{bg, f.at(right-1, y), f.at(center, y), f.at((left+center)/2, y), f.at((right+center)/2, y)}

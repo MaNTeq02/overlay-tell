@@ -48,7 +48,7 @@ func (b *layeredBitmap) resize(size image.Point) bool {
 	b.size = size
 	return true
 }
-func (b *layeredBitmap) present(hwnd uintptr, img *image.RGBA, pos point) bool {
+func (b *layeredBitmap) upload(hwnd uintptr, img *image.RGBA) bool {
 	size := img.Bounds().Size()
 	if !b.resize(size) {
 		return false
@@ -60,11 +60,7 @@ func (b *layeredBitmap) present(hwnd uintptr, img *image.RGBA, pos point) bool {
 	dim := point{int32(size.X), int32(size.Y)}
 	origin := point{}
 	blendFn := [4]byte{0, 0, 255, 1} // AC_SRC_OVER, constant alpha, AC_SRC_ALPHA
-	ok, _, _ := user32.NewProc("UpdateLayeredWindow").Call(hwnd, 0, uintptr(unsafe.Pointer(&pos)), uintptr(unsafe.Pointer(&dim)),
+	ok, _, _ := user32.NewProc("UpdateLayeredWindow").Call(hwnd, 0, 0, uintptr(unsafe.Pointer(&dim)),
 		b.dc, uintptr(unsafe.Pointer(&origin)), 0, uintptr(unsafe.Pointer(&blendFn[0])), 2)
-	if ok == 0 {
-		return false
-	}
-	setWindowPos.Call(hwnd, ^uintptr(0), 0, 0, 0, 0, 0x0053) // show topmost, preserve focus, size and position
-	return true
+	return ok != 0
 }

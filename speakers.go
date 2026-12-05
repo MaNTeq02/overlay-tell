@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"math"
@@ -15,6 +16,14 @@ func (f callFrame) at(x, y int) color.NRGBA {
 	i := (y*f.size.X + x) * 4
 	return color.NRGBA{f.pixels[i+2], f.pixels[i+1], f.pixels[i], 255}
 }
+
+// The capture consists mostly of flat Qt backgrounds. Compare full BGRA
+// pixels with the adjacent pixels using the runtime's vectorized equality.
+func (f callFrame) flatLine(left, right, y int) bool {
+	row := f.pixels[(y*f.size.X+left)*4 : (y*f.size.X+right)*4]
+	return len(row) < 8 || bytes.Equal(row[4:], row[:len(row)-4])
+}
+
 func green(c color.NRGBA) bool {
 	return c.G > 105 && int(c.G)-int(c.R) > 28 && int(c.G)-int(c.B) > 18
 }
@@ -74,15 +83,23 @@ func (f callFrame) readParticipant(cx, cy int, unit float64, requireStatus bool)
 		return participant{}, false
 	}
 	// The speaking status is on the baseline below the name in both layouts.
+	required := max(4, s(8))
 	n := 0
-	for y := cy + 1; y < min(f.size.Y, cy+s(22)) && n < s(8); y++ {
+	statusBottom := min(f.size.Y, cy+s(22))
+	for y := cy + 1; y < statusBottom && n < required; y++ {
+		if f.flatLine(line.Min.X, line.Max.X, y) && !emergingGreen(f.at(line.Min.X, y)) {
+			continue
+		}
 		for x := line.Min.X; x < line.Max.X; x++ {
 			if emergingGreen(f.at(x, y)) {
 				n++
+				if n == required {
+					break
+				}
 			}
 		}
 	}
-	if requireStatus && n < max(4, s(8)) {
+	if requireStatus && n < required {
 		return participant{}, false
 	}
 	// The solid row background occupies a majority of the name band.
@@ -102,18 +119,24 @@ func (f callFrame) readParticipant(cx, cy int, unit float64, requireStatus bool)
 			}
 		}
 	}
-	var ink image.Rectangle
+	ink := image.Rectangle{Min: line.Max, Max: line.Min}
 	for y := line.Min.Y; y < line.Max.Y; y++ {
+		if f.at(line.Min.X, y) == bg && f.flatLine(line.Min.X, line.Max.X, y) {
+			continue
+		}
 		for x := line.Min.X; x < line.Max.X; x++ {
 			if distance(f.at(x, y), bg) > 26 {
-				ink = ink.Union(image.Rect(x, y, x+1, y+1))
+				ink.Min.X = min(ink.Min.X, x)
+				ink.Max.X = max(ink.Max.X, x+1)
+				ink.Min.Y = min(ink.Min.Y, y)
+				ink.Max.Y = y + 1
 			}
 		}
 	}
 	if ink.Empty() {
 		return participant{}, false
 	}
-	return participant{avatar: avatar, name: ink.Inset(-1).Intersect(line), background: bg, centerY: cy, unit: unit, idle: n < max(4, s(8))}, true
+	return participant{avatar: avatar, name: ink.Inset(-1).Intersect(line), background: bg, centerY: cy, unit: unit, idle: n < required}, true
 }
 
 // Find individual green components at either edge of the member list. A mic

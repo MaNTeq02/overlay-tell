@@ -30,7 +30,10 @@ func (f callFrame) columnSpeakers(col micColumn, start int, learned bool) []part
 func (f callFrame) scanColumn(col micColumn, start int, learned, all bool) []participant {
 	s := func(n int) int { return max(1, int(math.Round(float64(n)*col.unit))) }
 	cx := col.x
-	if cx-s(14) < 0 || cx+s(14) >= f.size.X {
+	left, right := cx-s(14), cx+s(14)
+	scanLeft, scanRight := cx-s(10), cx+s(10)
+	join := s(2)
+	if left < 0 || right >= f.size.X {
 		return nil
 	}
 	var result []participant
@@ -86,10 +89,13 @@ func (f callFrame) scanColumn(col micColumn, start int, learned, all bool) []par
 		result = append(result, p)
 	}
 	for y := max(0, start); y < f.size.Y; y++ {
-		bg := f.at(cx+s(14), y)
-		opposite := f.at(cx-s(14), y)
+		if top < 0 && f.flatLine(left, right+1, y) {
+			continue
+		}
+		bg := f.at(right, y)
+		opposite := f.at(left, y)
 		found := false
-		for x := cx - s(10); x <= cx+s(10); x++ {
+		for x := scanLeft; x <= scanRight; x++ {
 			c := f.at(x, y)
 			if distance(c, bg) < 27 || distance(c, opposite) < 27 || (!all && int(c.R)-int(c.G) > 26) {
 				continue
@@ -110,7 +116,7 @@ func (f callFrame) scanColumn(col micColumn, start int, learned, all bool) []par
 				top = y
 			}
 			last = y
-		} else if top >= 0 && y-last > s(2) {
+		} else if top >= 0 && y-last > join {
 			finish()
 			top = -1
 			lowX = f.size.X

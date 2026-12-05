@@ -182,6 +182,12 @@ func (c *capture) init(hwnd uintptr) error {
 		options.call(7, 0)
 		options.release()
 	}
+	// Newer Windows capture runtimes expose a minimum frame interval.
+	// A zero TimeSpan requests no artificial delay between source updates.
+	if options, err := c.session.query("67C0EA62-1F85-5061-925A-239BE0AC09CB"); err == nil {
+		options.call(7, 0) // IGraphicsCaptureSession5::put_MinUpdateInterval
+		options.release()
+	}
 	c.subscribe()
 	return checked("StartCapture", c.session.call(6))
 }

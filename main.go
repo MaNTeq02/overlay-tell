@@ -157,7 +157,10 @@ func status(text string) {
 		stateText = text
 	}
 }
-func hideBadge() { user32.NewProc("ShowWindow").Call(badge, 0) }
+func hideBadge() {
+	user32.NewProc("ShowWindow").Call(badge, 0)
+	gameView = overlayView{}
+}
 func resetFrames() {
 	if stream != nil {
 		stream.close()
@@ -260,6 +263,7 @@ func tick() {
 		return
 	}
 	background.checkForeground(now)
+	updateGameView(now, false)
 	if stream == nil {
 		if now.Before(nextOpen) {
 			return
@@ -337,7 +341,7 @@ func tick() {
 		return
 	}
 	if !showBadge(frame, displayed) {
-		stop("ویندوز نتوانست کارت تماس را نمایش دهد.")
+		status("در انتظار آماده شدن نمایشگر بازی…")
 		return
 	}
 	if minimizeOnFirstCard {
@@ -364,23 +368,33 @@ func redrawLast() {
 	}
 }
 func showBadge(frame callFrame, people []participant) bool {
-	active, _, _ := getForeground.Call()
-	monitor, _, _ := user32.NewProc("MonitorFromWindow").Call(active, 2)
-	info := monitorInfo{}
-	info.size = uint32(unsafe.Sizeof(info))
-	ok, _, _ := user32.NewProc("GetMonitorInfoW").Call(monitor, uintptr(unsafe.Pointer(&info)))
-	if ok == 0 {
-		return false
+	if gameView.screen.active == 0 {
+		active, _, _ := getForeground.Call()
+		if active == 0 {
+			active = source.handle
+		}
+		target, ok := screenFor(active)
+		if !ok {
+			gameView.retry = true
+			return false
+		}
+		gameView.screen = target
 	}
-	dpi, _, _ := user32.NewProc("GetDpiForWindow").Call(active)
-	d := max(96, int(dpi))
-	margin := 16 * d / 96
-	img := callOverlayImage(frame, people, messages, d*prefs.Percent/100, int(info.work.right-info.work.left)-2*margin, int(info.work.bottom-info.work.top)-2*margin, prefs.Left, layoutUnit)
-	if img == nil {
-		return false
+	target := gameView.screen
+	margin := 16 * target.dpi / 96
+	layout := badgeLayout{target.dpi * prefs.Percent / 100, target.area.Dx() - 2*margin, target.area.Dy() - 2*margin, prefs.Left, layoutUnit}
+	if gameView.snapshot.changed(frame, people, messages, layout) {
+		img := callOverlayImage(frame, people, messages, layout.dpi, layout.width, layout.height, layout.left, layout.unit)
+		if img == nil || !surface.upload(badge, img) {
+			gameView.snapshot.valid = false
+			gameView.retry = true
+			return false
+		}
+	} else if !gameView.retry {
+		return true
 	}
-	pos := prefs.origin(image.Rect(int(info.work.left), int(info.work.top), int(info.work.right), int(info.work.bottom)), img.Bounds().Dx(), margin)
-	return surface.present(badge, img, point{int32(pos.X), int32(pos.Y)})
+	gameView.retry = !positionBadge()
+	return !gameView.retry
 }
 func badgeProc(hwnd, msg, w, l uintptr) uintptr {
 	if msg == 0x0084 {
@@ -391,6 +405,9 @@ func badgeProc(hwnd, msg, w, l uintptr) uintptr {
 }
 func windowProc(hwnd, msg, w, l uintptr) uintptr {
 	switch msg {
+	case wmGameChanged, 0x007e, 0x001a, 0x02e0: // foreground, display, work area or DPI change
+		updateGameView(time.Now(), true)
+		return 0
 	case wmFrameReady:
 		frameQueued.Store(false)
 		if stream != nil {
@@ -496,6 +513,10 @@ func main() {
 	if mainWindow == 0 || badge == 0 {
 		fail()
 		return
+	}
+
+	if hook := watchForeground(); hook != 0 {
+		defer user32.NewProc("UnhookWinEvent").Call(hook)
 	}
 
 	ok, _, _ := user32.NewProc("RegisterHotKey").Call(mainWindow, hotkeyID, 0x4003, 'T')

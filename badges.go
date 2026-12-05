@@ -44,16 +44,22 @@ func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int,
 			ring = color.NRGBA{128, 139, 153, 255}
 			bars = color.NRGBA{159, 169, 182, 255}
 		}
+		rad := float64(dp(8))
+		topEdge, bottomEdge := float64(top+dp(5))+rad, float64(top+height-dp(5))-rad
+		leftEdge := float64(left) + rad
 		for y := top; y < top+height; y++ {
 			for x := left; x < left+l.width; x++ {
 				px, py := float64(x)+0.5, float64(y)+0.5
 				// A short rounded label meets an independently outlined photo.
-				rad := float64(dp(8))
-				nx := math.Max(float64(left)+rad, math.Min(px, cx))
-				ny := math.Max(float64(top+dp(5))+rad, math.Min(py, float64(top+height-dp(5))-rad))
-				cover := clamp01(rad + 0.5 - math.Hypot(px-nx, py-ny))
+				dx := px - max(leftEdge, min(px, cx))
+				dy := py - max(topEdge, min(py, bottomEdge))
+				cover := clamp01(rad + 0.5 - math.Sqrt(dx*dx+dy*dy))
 				blend(dst, x, y, plate, cover)
-				dist := math.Hypot(px-cx, py-cy)
+				dx, dy = px-cx, py-cy
+				if dx < -photoRadius-3*scale-1 {
+					continue
+				}
+				dist := math.Sqrt(dx*dx + dy*dy)
 				blend(dst, x, y, ring, clamp01(photoRadius+2.5*scale+0.5-dist))
 				blend(dst, x, y, color.NRGBA{14, 29, 39, 255}, clamp01(photoRadius+1*scale+0.5-dist))
 				if dist < photoRadius+0.5 {
