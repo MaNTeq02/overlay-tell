@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 from telethon import functions, types, utils
 
@@ -16,6 +16,7 @@ class Roster:
     reported_count: int = 0
     listeners_hidden: bool = False
     incomplete: bool = False
+    version: int = field(default=0, compare=False)
 
 
 def display_name(entity):
@@ -71,4 +72,59 @@ async def read_roster(client, call):
         count,
         hidden,
         incomplete or count > len(participants),
+        head.call.version,
     )
+
+
+class LiveRoster:
+    """Apply mute changes on receipt and reconcile participant pages separately."""
+    def __init__(self, call_id):
+        self.call_id = call_id
+        self.roster = Roster()
+        self.refresh_updates = None
+        self.version_seen = None
+
+    def begin_refresh(self):
+        self.refresh_updates = []
+
+    def finish_refresh(self, roster):
+        updates = self.refresh_updates
+        self.refresh_updates = None
+        if roster.version < self.roster.version and (roster.members or roster.reported_count):
+            return False
+        self.roster = roster
+        self.version_seen = None
+        refresh_needed = False
+        for update in updates:
+            refresh_needed = self.receive(update) or refresh_needed
+        return refresh_needed
+
+    def receive(self, update):
+        if update.call.id != self.call_id:
+            return False
+        if self.refresh_updates is not None:
+            self.refresh_updates.append(update)
+        if not self.roster.members:
+            return bool(update.participants)
+        versioned = any(p.versioned or p.left or p.just_joined for p in update.participants)
+        version = self.roster.version
+        if versioned:
+            if update.version < version or update.version == self.version_seen:
+                return False
+            if update.version > version + 1:
+                return True
+            version = self.version_seen = update.version
+
+        members = {m.peer_id: m for m in self.roster.members}
+        refresh_needed = False
+        for participant in update.participants:
+            peer = utils.get_peer_id(participant.peer)
+            member = members.get(peer)
+            if participant.left or member is None:
+                # The next complete page refresh supplies join names, removes
+                # departed peers and reconciles the server's member count.
+                refresh_needed = True
+            elif member.muted != bool(participant.muted):
+                members[peer] = replace(member, muted=bool(participant.muted))
+        self.roster = replace(self.roster, members=tuple(members.values()), version=version)
+        return refresh_needed

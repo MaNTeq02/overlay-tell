@@ -73,3 +73,41 @@ class CallDataTest(unittest.IsolatedAsyncioTestCase):
         client = MockTelegram([SimpleNamespace(full_chat=SimpleNamespace(call=call))])
         self.assertEqual(await call_for(client, channel), call)
         self.assertIsInstance(client.requests[0], functions.channels.GetFullChannelRequest)
+
+class LiveRosterTest(unittest.TestCase):
+    def test_event_survives_in_flight_poll(self):
+        from call_data import LiveRoster, Member, Roster
+
+        call = types.InputGroupCall(5, 7)
+        roster = Roster((Member(11, "آرمان", True),), 1, version=12)
+        live = LiveRoster(call.id)
+        live.begin_refresh()
+        live.finish_refresh(roster)
+        live.begin_refresh()
+        event = types.UpdateGroupCallParticipants(call, [participant(types.PeerUser(11))], 12)
+        self.assertFalse(live.receive(event))
+        self.assertFalse(live.roster.members[0].muted)
+        live.finish_refresh(roster)
+        self.assertFalse(live.roster.members[0].muted)
+
+        other = types.UpdateGroupCallParticipants(types.InputGroupCall(8, 9),
+                                                  [participant(types.PeerUser(11), muted=True)], 13)
+        self.assertFalse(live.receive(other))
+        self.assertFalse(live.roster.members[0].muted)
+
+    def test_version_gaps_and_unknown_users_request_refresh(self):
+        from call_data import LiveRoster, Member, Roster
+
+        call = types.InputGroupCall(5, 7)
+        live = LiveRoster(call.id)
+        live.begin_refresh()
+        live.finish_refresh(Roster((Member(11, "عضو", False),), 1, version=12))
+        delta = participant(types.PeerUser(11), muted=True)
+        delta.versioned = True
+        self.assertTrue(live.receive(types.UpdateGroupCallParticipants(call, [delta], 15)))
+        self.assertFalse(live.roster.members[0].muted)
+        self.assertFalse(live.receive(types.UpdateGroupCallParticipants(call, [delta], 13)))
+        self.assertTrue(live.roster.members[0].muted)
+        unknown = participant(types.PeerUser(14))
+        self.assertTrue(live.receive(types.UpdateGroupCallParticipants(call, [unknown], 13)))
+        self.assertEqual(len(live.roster.members), 1)

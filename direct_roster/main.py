@@ -10,9 +10,9 @@ import tkinter as tk
 from tkinter import simpledialog, ttk
 
 import qrcode
-from telethon import TelegramClient, errors, types
+from telethon import TelegramClient, errors, events, types
 
-from call_data import Member, Roster, call_for, read_roster
+from call_data import LiveRoster, Member, Roster, call_for, read_roster
 
 
 SESSION_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TelegramRosterAPI"
@@ -113,34 +113,73 @@ class TelegramSource:
         self.watch_task = asyncio.create_task(self.watch(generation, name, entity))
 
     async def watch(self, generation, name, entity):
+        client = self.client
         call = None
-        while True:
-            try:
-                if call is None:
-                    call = await call_for(self.client, entity)
-                if call is None:
-                    self.events.put(("note", (generation, "در این گروه تماس فعالی پیدا نشد.")))
-                    await asyncio.sleep(6)
-                    continue
-                roster = await read_roster(self.client, call)
-                self.events.put(("roster", (generation, name, roster)))
-                if roster.reported_count == 0 and not roster.members:
-                    call = None
-                await asyncio.sleep(8 if roster.reported_count > 100 else 3)
-            except errors.GroupcallInvalidError:
-                call = None
-                self.events.put(("roster", (generation, name, Roster())))
-                await asyncio.sleep(3)
-            except errors.FloodWaitError as exc:
-                self.events.put(("note", (generation, f"تلگرام درخواست بعدی را تا {exc.seconds} ثانیه محدود کرده.")))
-                await asyncio.sleep(max(1, exc.seconds))
-            except (OSError, errors.RPCError) as exc:
-                self.events.put(("note", (generation, f"فهرست تازه نشد. {exc}")))
-                call = None
-                await asyncio.sleep(8)
-            except Exception as exc:
-                self.events.put(("note", (generation, f"خواندن تماس متوقف شد. {exc}")))
+        state = None
+        refresh = asyncio.Event()
+        listener = events.Raw(types=types.UpdateGroupCallParticipants)
+
+        async def on_participants(update):
+            if state is None or generation != self.generation:
                 return
+            previous = state.roster
+            if state.receive(update):
+                refresh.set()
+            if state.roster != previous:
+                self.events.put(("roster", (generation, name, state.roster)))
+
+        client.add_event_handler(on_participants, listener)
+        try:
+            while True:
+                try:
+                    if call is None:
+                        call = await call_for(client, entity)
+                        state = LiveRoster(call.id) if call is not None else None
+                    if state is None:
+                        self.events.put(("note", (generation, "در این گروه تماس فعالی پیدا نشد.")))
+                        await asyncio.sleep(6)
+                        continue
+
+                    refresh.clear()
+                    state.begin_refresh()
+                    try:
+                        roster = await read_roster(client, call)
+                    except BaseException:
+                        state.refresh_updates = None
+                        raise
+                    # Updates applied during paging must survive a reply that
+                    # contains an older mute flag.
+                    if state.finish_refresh(roster):
+                        refresh.set()
+                    self.events.put(("roster", (generation, name, state.roster)))
+                    if state.roster.reported_count == 0 and not state.roster.members:
+                        call = None
+                        state = None
+                    try:
+                        await asyncio.wait_for(refresh.wait(), 8 if roster.reported_count > 100 else 3)
+                        # Coalesce joins/leaves and give missing versions a
+                        # moment to arrive. Mute changes are already drawn.
+                        await asyncio.sleep(1)
+                    except asyncio.TimeoutError:
+                        pass
+                except errors.GroupcallInvalidError:
+                    call = None
+                    state = None
+                    self.events.put(("roster", (generation, name, Roster())))
+                    await asyncio.sleep(3)
+                except errors.FloodWaitError as exc:
+                    self.events.put(("note", (generation, f"تلگرام درخواست بعدی را تا {exc.seconds} ثانیه محدود کرده.")))
+                    await asyncio.sleep(max(1, exc.seconds))
+                except (OSError, errors.RPCError) as exc:
+                    self.events.put(("note", (generation, f"فهرست تازه نشد. {exc}")))
+                    call = None
+                    state = None
+                    await asyncio.sleep(8)
+                except Exception as exc:
+                    self.events.put(("note", (generation, f"خواندن تماس متوقف شد. {exc}")))
+                    return
+        finally:
+            client.remove_event_handler(on_participants, listener)
 
     async def shutdown(self):
         if self.watch_task:
@@ -296,7 +335,7 @@ class App:
                                   if roster.listeners_hidden or roster.incomplete else "")
         except Empty:
             pass
-        self.poll_id = self.root.after(100, self.poll)
+        self.poll_id = self.root.after(35, self.poll)
 
     def page(self, direction):
         if self.roster.members:
