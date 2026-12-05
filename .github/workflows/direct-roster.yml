@@ -43,3 +43,39 @@ jobs:
           name: ${{ matrix.executable }}
           path: dist/${{ matrix.executable }}.exe
           if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    concurrency:
+      group: direct-roster-packages
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/roster-packages
+          merge-multiple: true
+      - name: Publish packages to their own branch
+        shell: bash
+        env:
+          PACKAGE_DIR: ${{ runner.temp }}/roster-packages
+          SOURCE_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin direct-roster-packages >/dev/null; then
+            git fetch origin direct-roster-packages
+            git switch --create direct-roster-packages FETCH_HEAD
+          else
+            git switch --orphan direct-roster-packages
+          fi
+          mkdir -p downloads
+          cp "$PACKAGE_DIR"/TelegramRosterAPI*.exe downloads/
+          git add downloads/TelegramRosterAPI*.exe
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Build direct roster packages from $SOURCE_REVISION"
+          git push origin HEAD:refs/heads/direct-roster-packages
+          git rev-parse HEAD >> "$GITHUB_STEP_SUMMARY"
