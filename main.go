@@ -242,20 +242,13 @@ func tick() {
 	}
 	iconic, _, _ := user32.NewProc("IsIconic").Call(source.handle)
 	visible, _, _ := user32.NewProc("IsWindowVisible").Call(source.handle)
-	if iconic != 0 {
+	if iconic != 0 || visible == 0 {
 		if !background.active || now.After(background.retryAfter) {
 			resetFrames()
-			background.enter(true)
-			nextOpen = now.Add(160 * time.Millisecond)
+			background.enter(iconic != 0)
+			nextOpen = now
 			status("در حال انتقال تماس به پس‌زمینه…")
 		}
-		return
-	}
-	if visible == 0 {
-		if stream != nil {
-			resetFrames()
-		}
-		status("منتظر باز شدن دوبارهٔ پنجرهٔ تماس…")
 		return
 	}
 	background.checkForeground(now)

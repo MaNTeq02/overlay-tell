@@ -83,6 +83,11 @@ func (f callFrame) readParticipant(cx, cy int, unit float64, requireStatus bool)
 	if line.Empty() {
 		return participant{}, false
 	}
+	// Video tiles also draw a mic in a lower corner. A real member row
+	// has clear horizontal space above its name and around its round photo.
+	if !f.memberSurface(avatar, line, leftAvatar, unit) {
+		return participant{}, false
+	}
 	// The speaking status is on the baseline below the name in both layouts.
 	// Count the dominant text colour. Windows text smoothing and bio emoji
 	// can put isolated green pixels inside an otherwise blue listening label.
@@ -148,6 +153,45 @@ func (f callFrame) readParticipant(cx, cy int, unit float64, requireStatus bool)
 		return participant{}, false
 	}
 	return participant{avatar: avatar, name: ink.Inset(-1).Intersect(line), background: bg, centerY: cy, unit: unit, idle: !activeStatus}, true
+}
+
+func (f callFrame) memberSurface(photo, line image.Rectangle, photoLeft bool, unit float64) bool {
+	refX := photo.Min.X - scaled(3, unit)
+	if !photoLeft {
+		refX = photo.Max.X + scaled(3, unit)
+	}
+	if refX < 0 || refX >= f.size.X {
+		return false
+	}
+	clearLines := 0
+	for y := line.Min.Y; y < min(line.Max.Y, line.Min.Y+max(3, scaled(7, unit))); y++ {
+		bg := f.at(refX, y)
+		matches := 0
+		for i := 0; i < 16; i++ {
+			x := line.Min.X + (2*i+1)*line.Dx()/32
+			if distance(f.at(x, y), bg) <= 14 {
+				matches++
+			}
+		}
+		if matches >= 14 {
+			clearLines++
+		}
+	}
+	if clearLines < 2 {
+		return false
+	}
+	// The photo must stand out from the row somewhere in its interior.
+	ink := 0
+	for j := 1; j <= 3; j++ {
+		y := photo.Min.Y + j*photo.Dy()/4
+		bg := f.at(refX, y)
+		for i := 1; i <= 3; i++ {
+			if distance(f.at(photo.Min.X+i*photo.Dx()/4, y), bg) > 10 {
+				ink++
+			}
+		}
+	}
+	return ink >= 2
 }
 
 // Find individual green components at either edge of the member list. A mic

@@ -227,3 +227,44 @@ func TestChatWithInviteAndFlyingEmoji(t *testing.T) {
 		t.Fatal("missing rounded message cards")
 	}
 }
+
+// A camera tile can paint a genuine mic exactly in the roster column. Keep
+// the icon, name and status geometry but replace the name area with video.
+func TestCameraTileAboveMembers(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		for _, rtl := range []bool{false, true} {
+			var d voiceDetector
+			anchor := image.Pt(83*scale, 83*scale)
+			if rtl {
+				anchor.X = 379*scale - anchor.X
+			}
+			now := time.Now()
+			for _, camera := range []bool{false, true, true, false} {
+				f := callFixture(scale, 3, rtl)
+				if camera {
+					for y := 55 * scale; y < 86*scale; y++ {
+						for x := 67 * scale; x < 319*scale; x++ {
+							xx := x
+							if rtl {
+								xx = f.size.X - 1 - x
+							}
+							i := (y*f.size.X + xx) * 4
+							f.pixels[i] = byte(80 + x/scale%80)
+							f.pixels[i+1] = byte(48 + y/scale)
+							f.pixels[i+2] = byte(90 + x/scale%90)
+						}
+					}
+				}
+				rows := d.members(f, anchor, 96*scale, now)
+				want := 2
+				if camera {
+					want = 1
+				}
+				if len(rows) != want || abs(rows[len(rows)-1].centerY-135*scale) > 2*scale || rows[len(rows)-1].idle {
+					t.Fatalf("camera=%t rtl=%t scale=%d: %+v", camera, rtl, scale, rows)
+				}
+				now = now.Add(time.Second)
+			}
+		}
+	}
+}

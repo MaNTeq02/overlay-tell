@@ -144,4 +144,25 @@ func TestNativeCaptureAfterMinimize(t *testing.T) {
 		tick()
 		return len(displayed) == 2 && displayed[0].idle && !displayed[1].idle && len(messages) == 1
 	})
+	// Telegram may also hide its call panel. The same HWND must produce
+	// fresh frames while the controller remains minimized.
+	user32.NewProc("ShowWindow").Call(h, 0)
+	tick()
+	spinDesktop(t, func() bool { tick(); return background.parked && stream != nil && gotFrame })
+	if iconic, _, _ := user32.NewProc("IsIconic").Call(mainWindow); iconic == 0 {
+		t.Fatal("capture restored the overlay settings")
+	}
+	setFrame(1)
+	spinDesktop(t, func() bool {
+		tick()
+		return len(displayed) == 2 && !displayed[0].idle && displayed[1].idle && len(messages) == 0
+	})
+	background.leave(true)
+	spinDesktop(t, func() bool {
+		var r rect
+		getWindowRect.Call(h, uintptr(unsafe.Pointer(&r)))
+		visible, _, _ := isWindowVisible.Call(h)
+		return r.left == 50 && r.top == 50 && visible != 0
+	})
+
 }
