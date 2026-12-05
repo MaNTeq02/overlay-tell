@@ -16,7 +16,7 @@
 
 ## به‌روزرسانی
 
-از نسخهٔ 1.1.0، در پنجرهٔ تنظیمات روی «به‌روزرسانی از گیت‌هاب» بزنید. اگر نسخهٔ تازه منتشر شده باشد، اورلی فایل مناسب را از GitHub Releases دانلود می‌کند، هش SHA-256 را می‌سنجد و خودش را با نسخهٔ تازه باز می‌کند. فایل اجرایی را در پوشه‌ای نگه دارید که حساب ویندوزتان بتواند در آن بنویسد.
+از نسخهٔ 1.1.0، در پنجرهٔ تنظیمات روی «به‌روزرسانی از گیت‌هاب» بزنید. اگر نسخهٔ تازه منتشر شده باشد، اورلی فایل مناسب را از مخزن گیت‌هاب دانلود می‌کند، هش SHA-256 را می‌سنجد و خودش را با نسخهٔ تازه باز می‌کند. فایل اجرایی را در پوشه‌ای نگه دارید که حساب ویندوزتان بتواند در آن بنویسد.
 
 ## استفاده داخل بازی
 
@@ -42,7 +42,7 @@
 
 ## Release
 
-Set `appVersion` to the new version, build both Windows architectures, and publish a stable GitHub Release tagged `v<appVersion>`. Attach `TelegramCallOverlay.exe` for amd64 and `TelegramCallOverlay-arm64.exe` for arm64 before publishing. The updater uses the assets and SHA-256 digests from GitHub Releases.
+Set `appVersion` to the new version and commit both rebuilt Windows executables. Push that commit. Run `python3 downloads/publish-update.py` from the repository root and commit the generated `downloads/update.json` separately. The manifest pins the build commit and includes the size and SHA-256 digest of each executable.
 
 ## Build
 

@@ -20,7 +20,7 @@ const updateLimit = 32 << 20
 
 type releaseAsset struct {
 	Name   string `json:"name"`
-	URL    string `json:"browser_download_url"`
+	URL    string `json:"-"`
 	Digest string `json:"digest"`
 	Size   int64  `json:"size"`
 }
@@ -42,17 +42,19 @@ func releaseVersion(tag string) ([3]uint64, error) {
 }
 
 func latestUpdate(client *http.Client, installed, filename string) (releaseAsset, error) {
-	resp, err := client.Get("https://api.github.com/repos/" + releaseRepo + "/releases/latest")
+	const base = "https://raw.githubusercontent.com/" + releaseRepo + "/"
+	resp, err := client.Get(base + "main/downloads/update.json")
 	if err != nil {
 		return releaseAsset{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return releaseAsset{}, fmt.Errorf("GitHub API HTTP %d", resp.StatusCode)
+		return releaseAsset{}, fmt.Errorf("GitHub manifest HTTP %d", resp.StatusCode)
 	}
 	var release struct {
-		Tag    string         `json:"tag_name"`
-		Assets []releaseAsset `json:"assets"`
+		Tag      string         `json:"version"`
+		Revision string         `json:"revision"`
+		Assets   []releaseAsset `json:"assets"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&release); err != nil {
 		return releaseAsset{}, err
@@ -75,9 +77,12 @@ func latestUpdate(client *http.Client, installed, filename string) (releaseAsset
 	if !newer {
 		return releaseAsset{}, nil
 	}
-	expected := "https://github.com/" + releaseRepo + "/releases/download/v" + strings.TrimPrefix(release.Tag, "v") + "/" + filename
+	if _, err := hex.DecodeString(release.Revision); err != nil || len(release.Revision) != 40 {
+		return releaseAsset{}, errors.New("invalid GitHub commit in update manifest")
+	}
 	for _, asset := range release.Assets {
-		if asset.Name == filename && asset.URL == expected {
+		if asset.Name == filename {
+			asset.URL = base + release.Revision + "/downloads/" + filename
 			if _, err := asset.hash(); err != nil {
 				return releaseAsset{}, err
 			}
@@ -87,7 +92,7 @@ func latestUpdate(client *http.Client, installed, filename string) (releaseAsset
 			return asset, nil
 		}
 	}
-	return releaseAsset{}, errors.New("Windows executable missing from release")
+	return releaseAsset{}, errors.New("Windows executable missing from update manifest")
 }
 
 func (a releaseAsset) hash() ([]byte, error) {
