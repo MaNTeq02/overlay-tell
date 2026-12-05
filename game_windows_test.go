@@ -43,13 +43,33 @@ func gameSwapChain(t *testing.T, hwnd uintptr, area image.Rectangle) func() {
 	}
 }
 
+func gameTestWindow(t *testing.T, class string, proc, ex uintptr) uintptr {
+	t.Helper()
+	instance, _, _ := kernel32.NewProc("GetModuleHandleW").Call(0)
+	name := utf16(class)
+	wc := windowClass{proc: proc, instance: instance, name: name}
+	ok, _, err := user32.NewProc("RegisterClassW").Call(uintptr(unsafe.Pointer(&wc)))
+	if ok == 0 {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { user32.NewProc("UnregisterClassW").Call(uintptr(unsafe.Pointer(name)), instance) })
+	h, _, err := createWindow.Call(ex, uintptr(unsafe.Pointer(name)), 0, 0x80000000, 50, 50, 380, 520, 0, 0, instance, 0)
+	if h == 0 {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { user32.NewProc("DestroyWindow").Call(h) })
+	return h
+}
+
+var testBadgeProc = syscall.NewCallback(badgeProc)
+
 func TestNativeBorderlessGame(t *testing.T) {
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
 	controller := testWindow(t, 0x90CA0000, 0, 380, 520)
-	game := testWindow(t, 0x80000000, 0, 200, 150)
+	game := gameTestWindow(t, "OverlayTestDirect3D", defWindowProc.Addr(), 0)
 	mainWindow = controller
-	badge = testWindow(t, 0x80000000, 0x080800A0, 1, 1)
+	badge = gameTestWindow(t, "OverlayTestLayeredHUD", testBadgeProc, 0x080800A0)
 	// Dispatch the actual app foreground-event path, with no capture ticks or
 	// new source frames during game launch and Alt+Tab.
 	old, _, _ := user32.NewProc("SetWindowLongPtrW").Call(controller, ^uintptr(3), testGameProc)
@@ -106,7 +126,7 @@ func TestNativeBorderlessGame(t *testing.T) {
 	hit, _, _ := user32.NewProc("WindowFromPoint").Call(uintptr(uint32(x)) | uintptr(uint32(y))<<32)
 	fg, _, _ := getForeground.Call()
 	if hit != game || fg != game {
-		t.Fatalf("game lost input: hit=%x foreground=%x game=%x", hit, fg, game)
+		t.Fatalf("game hit test at (%d,%d): hit=%x foreground=%x game=%x badge=%x controller=%x bounds=%v", x, y, hit, fg, game, badge, controller, r)
 	}
 	// Verify composited pixels as well as the window order. The underlying
 	// Direct3D surface is dark blue and the simulated first avatar is red.
