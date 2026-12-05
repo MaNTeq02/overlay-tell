@@ -12,17 +12,18 @@ import tkinter as tk
 from tkinter import simpledialog, ttk
 
 import qrcode
+from PIL import Image
 from python_socks import ProxyError, ProxyConnectionError, ProxyTimeoutError
 from telethon import TelegramClient, errors, events, types
 
 from call_data import LiveRoster, Member, Roster, call_for, read_roster
-from hybrid import listen_to_capture, match_voice, portrait_signature
+from cards import KEY, IDLE, SPEAKING, SIZES, CompactCards
+from hybrid import decode_portrait, listen_to_capture, match_voice
 from network import default_route, failure_text
 from proxy_dialog import ProxyDialog
 
 
 SESSION_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TelegramRosterAPI"
-BG, CARD, TEXT, DIM = "#141923", "#232d3e", "#f0f3f8", "#a4aec0"
 
 
 def click_through(window):
@@ -42,9 +43,8 @@ def click_through(window):
 
 
 class TelegramSource:
-    def __init__(self, events, hybrid):
+    def __init__(self, events):
         self.events = events
-        self.hybrid = hybrid
         self.loop = asyncio.new_event_loop()
         self.client = None
         self.groups = []
@@ -143,14 +143,14 @@ class TelegramSource:
                 blob = await asyncio.wait_for(
                     client.download_profile_photo(entity, file=bytes, download_big=False), timeout=8,
                 )
-                signature = portrait_signature(blob) if blob else None
+                signature, square = decode_portrait(blob) if blob else (None, None)
             except errors.FloodWaitError as exc:
                 await asyncio.sleep(max(1, exc.seconds))
                 return
             except (OSError, ValueError, errors.RPCError):
                 continue
             cache.add(key)
-            self.events.put(("portrait", (generation, peer, signature)))
+            self.events.put(("portrait", (generation, peer, signature, square)))
 
     async def watch(self, generation, name, entity):
         client = self.client
@@ -194,7 +194,7 @@ class TelegramSource:
                     if state.finish_refresh(roster):
                         refresh.set()
                     self.events.put(("roster", (generation, name, state.roster)))
-                    if self.hybrid and (portrait_job is None or portrait_job.done()):
+                    if portrait_job is None or portrait_job.done():
                         portrait_job = asyncio.create_task(self.load_portraits(
                             client, state.roster.portrait_entities, generation, portrait_cache,
                         ))
@@ -242,18 +242,17 @@ class App:
         self.events = SimpleQueue()
         self.hybrid = hybrid
         self.startup_ready = port is None
-        self.source = TelegramSource(self.events, self.hybrid)
+        self.source = TelegramSource(self.events)
         self.portraits = {}
+        self.avatar_photos = {}
         self.manual = {}
         self.manual_peer = None
         self.voice_epoch = None
         self.selected_group = None
         self.capture_socket = None
-        self.voice_header = None
         self.ignored_epoch = None
         self.last_pick = 0
         self.local_rows = []
-        self.voice_labels = {}
         self.voice_note = tk.StringVar(value="گروه را انتخاب کن، سپس همان تماس را در اورلی Go انتخاب کن.")
         self.generation = 0
         self.roster = Roster()
@@ -268,6 +267,7 @@ class App:
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.route = default_route()
         self.side = tk.StringVar(value="راست")
+        self.size = tk.StringVar(value="کوچک")
         self.count = tk.StringVar()
         self.note = tk.StringVar(value="برای اتصال، API ID و API Hash برنامهٔ تلگرام خودت را وارد کن.")
         panel = ttk.Frame(root, padding=18)
@@ -297,6 +297,10 @@ class App:
         side = ttk.Combobox(bar, textvariable=self.side, values=("راست", "چپ"), state="readonly", width=6)
         side.pack(side="right")
         side.bind("<<ComboboxSelected>>", lambda _: self.draw())
+        ttk.Label(bar, text="اندازه").pack(side="right", padx=6)
+        size = ttk.Combobox(bar, textvariable=self.size, values=tuple(SIZES), state="readonly", width=8)
+        size.pack(side="right")
+        size.bind("<<ComboboxSelected>>", lambda _: self.draw())
         ttk.Button(bar, text="صفحهٔ بعد", command=lambda: self.page(1)).pack(side="left")
         ttk.Button(bar, text="صفحهٔ قبل", command=lambda: self.page(-1)).pack(side="left", padx=6)
         ttk.Label(panel, textvariable=self.count, anchor="e").grid(row=5, column=0, columnspan=3, sticky="ew")
@@ -316,9 +320,8 @@ class App:
         self.overlay = tk.Toplevel(root)
         self.overlay.withdraw()
         self.overlay.overrideredirect(True)
-        self.overlay.configure(bg=BG)
         self.overlay.attributes("-topmost", True)
-        self.overlay.attributes("-alpha", 0.94)
+        self.cards = CompactCards(self.overlay)
         self.overlay.update_idletasks()
         click_through(self.overlay)
         self.poll()
@@ -411,27 +414,13 @@ class App:
         if not self.hybrid:
             return
         member_ids = {m.peer_id for m in self.roster.members}
-        match = match_voice(member_ids,self.portraits,self.manual,self.local_rows)
-        for peer, label in self.voice_labels.items():
-            level = match.get(peer)
-            if level:
-                label.configure(text=("▂▄▂", "▃▆▄", "▄█▆")[level-1],fg="#46d599")
-            elif level == 0:
-                label.configure(text="●",fg=DIM)
-            else:
-                label.configure(text="◌", fg=DIM)
-        if self.capture_socket is None:
-            text = "اتصال به تشخیص‌گر Go بسته است."
-        elif not self.local_rows:
-            text = "Go هنوز ردیفی ندارد • انتخاب تماس: Ctrl + Alt + T"
-        elif match:
-            text = f"Go به {len(match)} عضو وصل است."
-        else:
-            text = f"Go {len(self.local_rows)} ردیف دارد • در انتظار تطبیق"
-        if self.voice_header is not None and self.voice_header.winfo_exists():
-            self.voice_header.configure(text=text)
+        match = match_voice(member_ids, self.portraits, self.manual, self.local_rows)
+        self.cards.set_levels(match)
         if self.manual_peer is None and self.local_rows:
-            self.voice_note.set(text + " ◌ یعنی تطبیق تصویری تأیید نشده.")
+            if match:
+                self.voice_note.set(f"Go به {len(match)} عضو وصل است.")
+            else:
+                self.voice_note.set(f"Go {len(self.local_rows)} ردیف دارد • در انتظار تطبیق")
 
     def show_qr(self, url):
         self.close_qr()
@@ -479,9 +468,11 @@ class App:
                     self.refresh_voice()
                     self.voice_note.set("اتصال به تشخیص‌گر Go بسته شد.")
                 elif kind == "portrait":
-                    generation, peer, photo = data
+                    generation, peer, signature, square = data
                     if generation == self.generation:
-                        self.portraits[peer] = photo
+                        self.portraits[peer] = signature
+                        self.avatar_photos[peer] = square
+                        self.cards.set_photo(peer, square)
                         self.refresh_voice()
                 elif kind == "qr":
                     self.show_qr(data)
@@ -520,6 +511,7 @@ class App:
                         self.offset = 0
                         self.generation = generation
                         self.portraits.clear()
+                        self.avatar_photos.clear()
                     if (name, roster) != (self.call_name, self.roster) or (roster.members and not self.overlay.winfo_ismapped()):
                         self.call_name, self.roster = name, roster
                         self.draw()
@@ -539,11 +531,7 @@ class App:
             self.draw()
 
     def draw(self):
-        for child in self.overlay.winfo_children():
-            child.destroy()
         members = self.roster.members
-        self.voice_labels = {}
-        self.voice_header = None
         if self.hybrid:
             selected = self.manual_choices.get()
             self.manual_ids = [member.peer_id for member in members]
@@ -551,36 +539,21 @@ class App:
             if selected not in self.manual_choices["values"]:
                 self.manual_choices.set("")
         if not members:
+            self.cards.clear()
             self.overlay.withdraw()
             self.count.set("عضوی برای نمایش دریافت نشده.")
             return
-        width, row_height = 272, 32
+        scale = SIZES[self.size.get()]
         screen_h, screen_w = self.root.winfo_screenheight(), self.root.winfo_screenwidth()
-        header_height = 54 if self.hybrid else 32
-        self.page_size = max(1, (screen_h - 118 - header_height) // row_height)
-        self.offset = min(self.offset, ((len(members)-1)//self.page_size)*self.page_size)
+        self.page_size = max(1, (screen_h - 118) // self.cards.pitch(scale))
+        self.offset = min(self.offset, len(members) - 1) // self.page_size * self.page_size
         visible = members[self.offset:self.offset+self.page_size]
         total = self.roster.reported_count
         label = f"{len(members)} عضو" + (f" از {total}" if total > len(members) else "")
         self.count.set(f"{self.call_name} • {label} • {self.offset+1} تا {self.offset+len(visible)}")
-        tk.Label(self.overlay, text=label, bg=BG, fg=DIM, anchor="e", padx=10,
-                 font=("Segoe UI", 9)).pack(fill="x", pady=(5, 3))
-        if self.hybrid:
-            self.voice_header = tk.Label(self.overlay, bg=BG, fg=DIM, anchor="e", padx=10, font=("Segoe UI", 9))
-            self.voice_header.pack(fill="x", pady=(0, 3))
-        for member in visible:
-            name = member.name if len(member.name) < 32 else member.name[:31] + "…"
-            frame = tk.Frame(self.overlay, bg=CARD, height=row_height-3)
-            frame.pack(fill="x", padx=5, pady=(0, 3))
-            frame.pack_propagate(False)
-            title = "◌" if self.hybrid else ("●" if not member.muted else "⊘")
-            marker = tk.Label(frame, text=title, bg=CARD, fg=DIM, width=4)
-            marker.pack(side="right", fill="y")
-            self.voice_labels[member.peer_id] = marker
-            tk.Label(frame, text=name, bg=CARD, fg=TEXT, anchor="e",
-                     font=("Segoe UI", 10)).pack(side="right", fill="both", expand=True)
-        x = screen_w - width - 16 if self.side.get() == "راست" else 16
-        height = header_height + len(visible) * row_height
+        side = self.side.get()
+        width, height = self.cards.paint(visible, self.avatar_photos, side, scale, live_voice=self.hybrid)
+        x = screen_w - width - 16 if side == "راست" else 16
         self.overlay.geometry(f"{width}x{height}+{x}+20")
         self.overlay.deiconify()
         self.overlay.lift()
@@ -601,7 +574,9 @@ class App:
 
 def smoke_test(root, app):
     app.call_name = "Windows smoke test"
-    app.roster = Roster(tuple(Member(i, f"عضو {i}", False) for i in range(100)), 100)
+    members = [Member(0, "علی", False), Member(1, "یک نام طولانی‌تر برای آزمون", False)]
+    members.extend(Member(i, f"عضو {i}", False) for i in range(2, 100))
+    app.roster = Roster(tuple(members), 100)
     app.draw()
     root.update()
     deadline = time.monotonic() + 10
@@ -610,10 +585,31 @@ def smoke_test(root, app):
         time.sleep(0.01)
     if not app.startup_ready:
         raise RuntimeError("The launcher's readiness check did not succeed")
-    if app.hybrid and next(iter(app.voice_labels.values())).cget("text") != "◌":
-        raise RuntimeError("An unmatched member did not get the unknown indicator")
     if not app.overlay.winfo_ismapped():
         raise RuntimeError("Overlay did not appear")
+    if os.name == "nt" and app.overlay.attributes("-transparentcolor") != KEY:
+        raise RuntimeError("The canvas background is not transparent")
+    cards = app.cards
+    card = cards.cards[0]
+    cards.set_photo(0, Image.new("RGB", (72, 72), "#c34f29"))
+    if not cards.canvas.itemcget(card.photo, "image"):
+        raise RuntimeError("The member photo did not reach its card")
+    if cards.canvas.itemcget(card.ring, "outline") != IDLE:
+        raise RuntimeError("An unmatched member was shown as speaking")
+    if app.hybrid:
+        cards.set_levels({0: 3})
+        if cards.canvas.itemcget(card.ring, "outline") != SPEAKING:
+            raise RuntimeError("Speaking did not light the avatar ring")
+        cards.set_levels({})
+        if cards.canvas.itemcget(card.ring, "outline") != IDLE:
+            raise RuntimeError("The avatar ring stayed active after speech")
+    normal_width = app.overlay.winfo_width()
+    app.side.set("چپ")
+    app.size.set("بزرگ")
+    app.draw()
+    root.update()
+    if app.overlay.winfo_x() != 16 or app.overlay.winfo_width() <= normal_width:
+        raise RuntimeError("The card position or size setting had no effect")
     app.page(1)
     if app.offset == 0:
         raise RuntimeError("Second page is inaccessible")

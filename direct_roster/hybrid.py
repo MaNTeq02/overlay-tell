@@ -8,7 +8,7 @@ from PIL import Image, ImageOps
 GRID = 6
 
 
-def portrait_signature(blob):
+def decode_portrait(blob):
     with Image.open(io.BytesIO(blob)) as photo:
         square = ImageOps.fit(photo.convert("RGB"), (120, 120))
         # Telegram shrinks the visible portrait while animating the halo.
@@ -19,7 +19,8 @@ def portrait_signature(blob):
                 (GRID, GRID), Image.Resampling.BOX,
             )
             signatures.append(tuple(channel for pixel in cells.getdata() for channel in pixel))
-    return tuple(signatures)
+    square.thumbnail((72, 72), Image.Resampling.LANCZOS)
+    return tuple(signatures), square
 
 
 def distance(a, b):

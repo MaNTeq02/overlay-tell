@@ -1,0 +1,133 @@
+"""Compact, click-through participant cards for the Windows overlay."""
+from dataclasses import dataclass
+import os
+import tkinter as tk
+from tkinter import font as tkfont
+
+from PIL import Image, ImageDraw, ImageOps, ImageTk
+
+KEY = "#010203"
+CARD = "#151e2a"
+IDLE = "#606d7a"
+SPEAKING = "#48dc9b"
+SIZES = {"کوچک": 85, "معمولی": 100, "بزرگ": 120}
+BAR_HEIGHTS = ((3, 6, 4), (5, 9, 6), (7, 12, 9))
+
+
+@dataclass
+class Card:
+    photo: int
+    initial: int
+    ring: int
+    bars: tuple[int, ...]
+    microphone: tuple[int, int]
+    image: ImageTk.PhotoImage | None = None
+    level: int = 0
+
+
+class CompactCards:
+    def __init__(self, window):
+        window.configure(bg=KEY)
+        if os.name == "nt":
+            window.attributes("-transparentcolor", KEY)
+        self.canvas = tk.Canvas(window, bg=KEY, highlightthickness=0, borderwidth=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.name_font = tkfont.Font(self.canvas, family="Segoe UI", weight="bold")
+        self.cards = {}
+        self.diameter = 0
+
+    @staticmethod
+    def pitch(scale):
+        return round(39 * scale / 100)
+
+    def paint(self, members, photos, side, scale, *, live_voice):
+        self.clear()
+        self.name_font.configure(size=-round(13 * scale / 100))
+        pitch = self.pitch(scale)
+        height = pitch - round(4 * scale / 100)
+        self.diameter = height - 8
+        max_name = round(138 * scale / 100)
+        names = [self.fit_name(member.name, max_name) for member in members]
+        widths = [height + 28 + self.name_font.measure(name) for name in names]
+        width = max(widths, default=1)
+        self.canvas.configure(width=width, height=max(1, pitch * len(members)))
+        for index, (member, name, card_width) in enumerate(zip(members, names, widths)):
+            left = width - card_width if side == "راست" else 0
+            right = left + card_width
+            top = index * pitch
+            radius = height / 2
+            center_y = top + radius
+            center_x = right - radius
+            self.canvas.create_oval(left, top, left + height, top + height, fill=CARD, width=0)
+            self.canvas.create_oval(right - height, top, right, top + height, fill=CARD, width=0)
+            self.canvas.create_rectangle(left + radius, top, center_x, top + height, fill=CARD, width=0)
+
+            outline = self.diameter / 2 + 1
+            ring = self.canvas.create_oval(
+                center_x - outline, center_y - outline, center_x + outline, center_y + outline,
+                fill="#344659", outline=IDLE, width=1,
+            )
+            photo = self.canvas.create_image(center_x, center_y)
+            initial = self.canvas.create_text(
+                center_x, center_y, text=name[:1].upper(), fill="#e1e9f2", font=self.name_font,
+            )
+            self.canvas.create_text(right - height - 4, center_y, text=name, anchor="e",
+                                    fill="#f3f6fa", font=self.name_font)
+            bars = tuple(self.canvas.create_line(left + x, center_y, left + x, center_y,
+                                                 fill=SPEAKING, width=2, state="hidden")
+                         for x in (8, 12, 16))
+            if not live_voice and member.muted:
+                self.canvas.create_line(left + 8, center_y + 3, left + 16, center_y - 3,
+                                        fill=IDLE, width=2)
+            self.cards[member.peer_id] = Card(photo, initial, ring, bars, (left + 8, center_y))
+            self.set_photo(member.peer_id, photos.get(member.peer_id))
+        return width, max(1, pitch * len(members))
+
+    def clear(self):
+        self.canvas.delete("all")
+        self.cards.clear()
+
+    def fit_name(self, name, limit):
+        name = " ".join(name.split()) or "؟"
+        cropped = name[:80]
+        if len(name) <= 80 and self.name_font.measure(cropped) <= limit:
+            return cropped
+        while cropped and self.name_font.measure(cropped + "…") > limit:
+            cropped = cropped[:-1]
+        return cropped.rstrip() + "…"
+
+    def set_photo(self, peer, square):
+        card = self.cards.get(peer)
+        if card is None:
+            return
+        if square is None:
+            self.canvas.itemconfigure(card.photo, image="")
+            self.canvas.itemconfigure(card.initial, state="normal")
+            card.image = None
+            return
+        diameter = self.diameter
+        size = diameter * 3
+        mask = Image.new("L", (size, size))
+        ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+        photo = ImageOps.fit(square, (diameter, diameter), Image.Resampling.LANCZOS)
+        photo.putalpha(mask.resize(photo.size, Image.Resampling.LANCZOS))
+        image = ImageTk.PhotoImage(photo, master=self.canvas)
+        self.canvas.itemconfigure(card.photo, image=image)
+        self.canvas.itemconfigure(card.initial, state="hidden")
+        card.image = image
+
+    def set_levels(self, levels):
+        for peer, card in self.cards.items():
+            level = levels.get(peer, 0)
+            if level == card.level:
+                continue
+            card.level = level
+            self.canvas.itemconfigure(card.ring, outline=SPEAKING if level else IDLE,
+                                      width=2 if level else 1)
+            for index, bar in enumerate(card.bars):
+                if level:
+                    height = BAR_HEIGHTS[level - 1][index]
+                    left, center = card.microphone
+                    x = left + index * 4
+                    self.canvas.coords(bar, x, center - height / 2, x, center + height / 2)
+                self.canvas.itemconfigure(bar, state="normal" if level else "hidden")
