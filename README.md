@@ -14,6 +14,10 @@
 4. برای انتخاب یک ایموجی یا نوشتن پیام، **Ctrl + Alt + E** یا دکمهٔ «پیام و ایموجی تماس» را بزنید. اورلی تماس را جلو می‌آورد و در چیدمان پشتیبانی‌شده **Message** را باز می‌کند. اگر فقط تماس جلو آمد، خودتان **Message** را بزنید. سپس ایموجی را از نوار واکنش یا صورتک کنار کادر نوشتن انتخاب کنید. ایموجی ارسال‌شده، حتی اگر تمام پیام فقط همان ایموجی باشد، همراه فرستنده روی اورلی نمایش داده می‌شود.
 5. برای قطع اتصال اورلی، **Ctrl + Alt + T** را دوباره بزنید.
 
+## به‌روزرسانی
+
+از نسخهٔ 1.1.0، در پنجرهٔ تنظیمات روی «به‌روزرسانی از گیت‌هاب» بزنید. اگر نسخهٔ تازه منتشر شده باشد، اورلی فایل مناسب را از GitHub Releases دانلود می‌کند، هش SHA-256 را می‌سنجد و خودش را با نسخهٔ تازه باز می‌کند. فایل اجرایی را در پوشه‌ای نگه دارید که حساب ویندوزتان بتواند در آن بنویسد.
+
 ## استفاده داخل بازی
 
 در تنظیمات تصویر بازی، **Display Mode** را روی **Borderless Fullscreen** (تمام‌صفحهٔ بدون حاشیه) یا **Windowed** بگذارید. یک‌بار تماس را با **Ctrl + Alt + T** انتخاب کنید و وارد بازی شوید. اورلی مانیتور بازی را دنبال می‌کند، حتی اگر همه ساکت باشند یا با **Alt + Tab** بین دو برنامه جابه‌جا شوید. موس و کیبورد در اختیار بازی می‌مانند. حالت **Exclusive Fullscreen** می‌تواند پنجره‌های روی دسکتاپ را از تصویر بازی حذف کند.
@@ -35,6 +39,10 @@
 - برای Windows 10 نسخهٔ 1903 به بعد و Windows 11، نمای فشردهٔ فهرست تماس و بازی‌های پنجره‌ای یا تمام‌صفحهٔ بدون حاشیه ساخته شده است. در نمای ویدیویی، چیدمان‌های دیگر یا تم‌هایی که رنگ میکروفون و دکمهٔ قطع تماس را تغییر می‌دهند، تشخیص ممکن است ناقص باشد.
 
 [رسم اعضای تماس در Telegram Desktop](https://github.com/telegramdesktop/tdesktop/blob/dev/Telegram/SourceFiles/calls/group/calls_group_members.cpp) · [رسم پیام و واکنش در تماس](https://github.com/telegramdesktop/tdesktop/blob/dev/Telegram/SourceFiles/calls/group/calls_group_messages_ui.cpp) · [Windows Graphics Capture](https://learn.microsoft.com/en-us/windows/win32/api/windows.graphics.capture.interop/nf-windows-graphics-capture-interop-igraphicscaptureiteminterop-createforwindow)
+
+## Release
+
+Set `appVersion` to the new version, build both Windows architectures, and publish a stable GitHub Release tagged `v<appVersion>`. Attach `TelegramCallOverlay.exe` for amd64 and `TelegramCallOverlay-arm64.exe` for arm64 before publishing. The updater uses the assets and SHA-256 digests from GitHub Releases.
 
 ## Build
 

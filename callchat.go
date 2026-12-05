@@ -131,6 +131,12 @@ func (f callFrame) lastBubble(bottom int, u float64, people []participant) (imag
 		return image.Rectangle{}, false
 	}
 
+	// Over a busy roster, locate the edges of Telegram's translucent
+	// message plate before looking at individual text and portrait pixels.
+	if r, ok := f.bubbleOverList(bottom, left, right, u); ok && overlapsRoster(r, people) {
+		return r, true
+	}
+
 	// Locate the sender first. The invite control or a reaction animation
 	// can extend far outside a one-line message's actual bounds.
 	if top := bottom - s(24); top >= s(50) {
@@ -147,7 +153,7 @@ func (f callFrame) lastBubble(bottom int, u float64, people []participant) (imag
 				distance(f.at(x+s(17), cy), f.at(x+s(20), cy)) < 12 {
 				continue
 			}
-			if f.smallPortrait(x, top+s(2), u) && f.messageEnds(r, u) {
+			if f.smallPortrait(x, top+s(2), u) && f.messageEnds(r, u) && !overlapsRoster(r, people) {
 				return r, true
 			}
 		}
@@ -213,24 +219,21 @@ func (f callFrame) lastBubble(bottom int, u float64, people []participant) (imag
 		y := top
 		if f.smallPortrait(x, y, u) {
 			r := image.Rect(max(left, x-s(3)), max(0, y-s(3)), min(right, 2*center-x+s(3)), bottom)
-			overRoster := false
-			for _, person := range people {
-				if r.Overlaps(person.avatar) || r.Overlaps(person.name) {
-					overRoster = true
-					break
-				}
-			}
-			if !overRoster && r.Dx() > s(32) && r.Dy() >= s(19) && f.messageEnds(r, u) {
+			if !overlapsRoster(r, people) && r.Dx() > s(32) && r.Dy() >= s(19) && f.messageEnds(r, u) {
 				return r, true
 			}
 		}
 	}
-	// A bubble may overlap the member list. In that case the outermost ink
-	// belongs to other widgets. Verify the boundary of the message plate.
-	if len(people) == 0 {
-		return image.Rectangle{}, false
+	return image.Rectangle{}, false
+}
+
+func overlapsRoster(r image.Rectangle, people []participant) bool {
+	for _, p := range people {
+		if r.Overlaps(p.avatar) || r.Overlaps(p.name) {
+			return true
+		}
 	}
-	return f.bubbleOverList(bottom, left, right, u)
+	return false
 }
 
 // White sender glyphs follow the portrait; the longest text line ends
@@ -301,12 +304,18 @@ func (f callFrame) bubbleOverList(bottom, left, right int, u float64) (image.Rec
 				if end+s(3) >= right {
 					continue
 				}
-				edge := func(x, dir int) bool {
-					inside := f.at(x+dir*s(1), y)
-					outside := f.at(x-dir*s(2), y)
-					return distance(inside, panel) < 12 && distance(outside, panel) > distance(inside, panel)+7
+				boundary := 0
+				for _, dy := range []int{-5, 0, 5} {
+					yy := y + s(dy)
+					l, r := f.at(x+s(1), yy), f.at(end-s(1), yy)
+					outL, outR := f.at(x-s(2), yy), f.at(end+s(2), yy)
+					if distance(l, r) <= 8 && distance(l, panel) < 16 &&
+						distance(outL, l) > 8 && distance(outL, l) < 45 &&
+						distance(outR, r) > 8 && distance(outR, r) < 45 {
+						boundary++
+					}
 				}
-				if !edge(x, 1) || !edge(end, -1) || !f.smallPortrait(x+s(2), top+s(2), u) {
+				if boundary < 2 || !f.smallPortrait(x+s(2), top+s(2), u) {
 					continue
 				}
 				// The last text line must actually extend down to this bubble.

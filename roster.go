@@ -12,40 +12,82 @@ func (v *voiceDetector) members(f callFrame, anchor image.Point, dpi int, now ti
 	if f.size.X < 80 || f.size.Y < 24 || !anchor.In(image.Rectangle{Max: f.size}) {
 		return nil
 	}
-	start := 0
-	if v.column.unit > 0 {
-		if rows := f.scanColumn(v.column, start, true, true); len(rows) > 0 {
-			return rows
-		}
-	}
-	// The initial inactive mic still has the same outline. Use the user's
-	// Telegram zoom if learned; otherwise try the OS scale and Telegram's
-	// independent compact-panel scale, including borderless RTL windows.
+	// Compare the roster geometry across columns. A preview can contain a
+	// valid-looking mic and portrait, including a copy of the overlay itself.
+	var best []participant
+	var bestColumn micColumn
 	u := float64(dpi) / 96
-	for _, unit := range []float64{u, float64(f.size.X) / 380, u * 1.25, u * 0.8} {
-		if unit < 0.6 || unit > 4 {
+	columns := [9]micColumn{v.column}
+	for i, unit := range []float64{u, float64(f.size.X) / 380, u * 1.25, u * 0.8} {
+		inset := int(math.Round(44 * unit))
+		columns[1+2*i] = micColumn{f.size.X - inset, unit}
+		columns[2+2*i] = micColumn{inset, unit}
+	}
+	for i, col := range columns {
+		if col.unit < 0.6 || col.unit > 4 || (i != 0 && col == v.column) {
 			continue
 		}
-		inset := int(math.Round(44 * unit))
-		for _, x := range []int{f.size.X - inset, inset} {
-			col := micColumn{x, unit}
-			if rows := f.scanColumn(col, start, true, true); len(rows) > 0 {
-				v.column = col
-				return rows
-			}
+		rows := compactRowGrid(f.scanColumn(col, 0, true, true))
+		if len(rows) >= 2 {
+			v.column = col
+			return rows
+		}
+		if len(rows) > len(best) {
+			best, bestColumn = rows, col
 		}
 	}
-	// Full discovery can recover an unusual column position or Telegram zoom.
+	if len(best) > 0 {
+		v.column = bestColumn
+		return best
+	}
 	rows := v.detect(f, anchor, dpi, now)
-	if len(rows) > 0 && v.column.unit > 0 {
-		if all := f.scanColumn(v.column, start, true, true); len(all) >= len(rows) {
-			return all
-		}
-	}
 	for i := range rows {
 		rows[i].idle = false
 	}
-	return rows
+	return compactRowGrid(rows)
+}
+
+// Use the repeating 52-unit row geometry of the compact member list.
+// An interrupted row (for example during scroll) may leave a gap in the grid.
+// When two grids tie, prefer the lower one, below the video viewport.
+func compactRowGrid(rows []participant) []participant {
+	if len(rows) < 3 {
+		return rows
+	}
+	step := scaled(52, rows[0].unit)
+	tolerance := scaled(4, rows[0].unit)
+	matches := func(a, b int) bool {
+		delta := abs(a-b) % step
+		return min(delta, step-delta) <= tolerance
+	}
+	center, best := 0, 1
+	for _, row := range rows {
+		count := 0
+		for _, other := range rows {
+			if matches(row.centerY, other.centerY) {
+				count++
+			}
+		}
+		if count >= best {
+			center, best = row.centerY, count
+		}
+	}
+	if best == 1 || best == len(rows) {
+		return rows
+	}
+	first := center
+	for _, row := range rows {
+		if matches(row.centerY, center) {
+			first = min(first, row.centerY)
+		}
+	}
+	keep := rows[:0]
+	for _, row := range rows {
+		if row.centerY >= first {
+			keep = append(keep, row)
+		}
+	}
+	return keep
 }
 
 // A centered in-call message can cover the trailing part of a name band.

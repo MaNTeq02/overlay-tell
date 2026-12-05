@@ -374,6 +374,20 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 	case wmGameChanged, 0x007e, 0x001a, 0x02e0: // foreground, display, work area or DPI change
 		updateGameView(time.Now(), true)
 		return 0
+	case wmUpdateReady:
+		var result updateStatus
+		select {
+		case result = <-updateResult:
+		default:
+			return 0
+		}
+		if result.restart {
+			user32.NewProc("DestroyWindow").Call(hwnd)
+		} else {
+			setText(updateButton, result.label)
+			user32.NewProc("EnableWindow").Call(updateButton, 1)
+		}
+		return 0
 	case wmFrameReady:
 		frameQueued.Store(false)
 		if stream != nil {
@@ -403,6 +417,9 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		return 0
 	case wmCommand:
 		switch w & 0xffff {
+		case updateID:
+			startUpdate()
+			return 0
 		case emojiID:
 			openEmojiPicker()
 			return 0
@@ -449,6 +466,9 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 	return r
 }
 func main() {
+	if updateArgs() {
+		return
+	}
 	runtime.LockOSThread()
 	// Use physical screen coordinates for matching the pointer to capture pixels.
 	user32.NewProc("SetProcessDpiAwarenessContext").Call(^uintptr(3))
@@ -501,6 +521,7 @@ func main() {
 		emojiCaption += "  (Ctrl + Alt + E)"
 	}
 	addControl(mainWindow, instance, "BUTTON", emojiCaption, 0x10000, 25, 218, 285, 34, emojiID)
+	updateButton = addControl(mainWindow, instance, "BUTTON", "به‌روزرسانی از گیت‌هاب", 0x10000, 325, 218, 178, 34, updateID)
 	statusLabel = addControl(mainWindow, instance, "STATIC", "آمادهٔ انتخاب تماس", 2, 12, 263, 490, 34, 0)
 	user32.NewProc("SetTimer").Call(mainWindow, 1, 160, 0)
 	user32.NewProc("ShowWindow").Call(mainWindow, 1)

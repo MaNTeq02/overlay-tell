@@ -327,3 +327,16 @@ func TestSharedDesktopCaption(t *testing.T) {
 		t.Fatalf("caption leaked into roster: %v", rows)
 	}
 }
+
+func TestSharedPreviewWithValidLookingRoster(t *testing.T) {
+	f := callFixture(1, 0, false)
+	real := callFixture(1, 2, false)
+	stride := f.size.X * 4
+	copy(f.pixels[109*stride:], f.pixels[170*stride:]) // blank out the second original row
+	copy(f.pixels[198*stride:302*stride], real.pixels[57*stride:161*stride])
+	var detector voiceDetector
+	rows := detector.members(f, image.Pt(82, 224), 96, time.Now())
+	if len(rows) != 2 || !rows[0].idle || rows[1].idle || abs(rows[0].centerY-224) > 2 {
+		t.Fatalf("shared preview produced a member: %+v", rows)
+	}
+}
