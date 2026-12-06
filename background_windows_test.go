@@ -58,6 +58,36 @@ func TestNativeBackgroundMinimizeRestore(t *testing.T) {
 	spinDesktop(t, isMin)
 }
 
+func TestHybridMinimizeStaysMinimized(t *testing.T) {
+	runtime.LockOSThread()
+	t.Cleanup(runtime.UnlockOSThread)
+	h := testWindow(t, 0x90CA0000, 0, 380, 520)
+	source = identity(h)
+	hybridBridge = &voiceBridge{latest: voiceFrame{Epoch: hybridEpoch}}
+	defer func() {
+		hybridBridge = nil
+		source = targetWindow{}
+		background = backgroundCall{}
+	}()
+	isMinimized := func() bool {
+		result, _, _ := user32.NewProc("IsIconic").Call(h)
+		return result != 0
+	}
+	user32.NewProc("ShowWindow").Call(h, 6)
+	tick()
+	if !background.paused || stream != nil || !isMinimized() {
+		t.Fatal("hybrid capture reopened a minimized call")
+	}
+	background.leave(true)
+	spinDesktop(t, func() bool { return !isMinimized() })
+	user32.NewProc("ShowWindow").Call(h, 0)
+	tick()
+	visible, _, _ := isWindowVisible.Call(h)
+	if !background.paused || visible != 0 {
+		t.Fatal("hybrid capture reopened a hidden call")
+	}
+}
+
 // Exercise the real GPU readback, Win32 minimize recovery, and switching to a
 // different speaker after restoring behind a covering window. Requires DWM.
 func TestNativeCaptureAfterMinimize(t *testing.T) {

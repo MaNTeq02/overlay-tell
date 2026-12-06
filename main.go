@@ -248,7 +248,7 @@ func tick() {
 	}
 	iconic, _, _ := user32.NewProc("IsIconic").Call(source.handle)
 	visible, _, _ := user32.NewProc("IsWindowVisible").Call(source.handle)
-	if iconic != 0 && (hybridBridge != nil || background.paused) {
+	if (iconic != 0 || visible == 0) && (hybridBridge != nil || background.paused) {
 		if !background.paused {
 			resetFrames()
 			background.paused = true
