@@ -2,9 +2,10 @@
 from functools import lru_cache
 import io
 import json
+from operator import sub
 import socket
 
-from PIL import Image, ImageChops, ImageOps
+from PIL import Image, ImageOps
 
 GRID = 6
 
@@ -27,20 +28,13 @@ def decode_portrait(blob):
 def distance(a, b):
     if not a or not b or len(a) != len(b):
         return float("inf")
-    return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
-
-
-@lru_cache(maxsize=2048)
-def portrait_pixels(signature):
-    return Image.frombytes("L", (len(signature), 1), signature)
+    return sum(map(abs, map(sub, a, b))) / len(a)
 
 
 @lru_cache(maxsize=32768)
 def portrait_distance(a, b):
-    if not a or not b or len(a) != len(b):
-        return float("inf")
-    delta = ImageChops.difference(portrait_pixels(a), portrait_pixels(b))
-    return sum(delta.tobytes()) / len(a)
+    # Portrait comparisons repeat while only the speaking marker changes.
+    return distance(a, b)
 
 
 def name_distance(a, b):
