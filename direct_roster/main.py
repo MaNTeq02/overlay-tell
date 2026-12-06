@@ -488,6 +488,7 @@ class App:
         self.qr_image = None
 
     def poll(self):
+        portraits_changed = False
         try:
             while True:
                 kind, data = self.events.get_nowait()
@@ -514,7 +515,7 @@ class App:
                         self.portraits[peer] = signature
                         self.avatar_photos[peer] = square
                         self.cards.set_photo(peer, square)
-                        self.refresh_voice()
+                        portraits_changed = True
                 elif kind == "qr":
                     self.show_qr(data)
                 elif kind == "close_qr":
@@ -581,7 +582,10 @@ class App:
                                   if roster.listeners_hidden or roster.incomplete else "")
         except Empty:
             pass
-        self.poll_id = self.root.after(35, self.poll)
+        if portraits_changed:
+            self.refresh_voice()
+        interval = 8 if self.capture_socket is not None or self.selected_group is not None else 35
+        self.poll_id = self.root.after(interval, self.poll)
 
     def clear_call_message(self):
         if self.message_timer is not None:

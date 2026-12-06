@@ -1,9 +1,10 @@
 """Match locally captured voice cues to the API's stable participant IDs."""
+from functools import lru_cache
 import io
 import json
 import socket
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageChops, ImageOps
 
 GRID = 6
 
@@ -29,6 +30,19 @@ def distance(a, b):
     return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
 
 
+@lru_cache(maxsize=2048)
+def portrait_pixels(signature):
+    return Image.frombytes("L", (len(signature), 1), signature)
+
+
+@lru_cache(maxsize=32768)
+def portrait_distance(a, b):
+    if not a or not b or len(a) != len(b):
+        return float("inf")
+    delta = ImageChops.difference(portrait_pixels(a), portrait_pixels(b))
+    return sum(delta.tobytes()) / len(a)
+
+
 def name_distance(a, b):
     return distance(a["name"], b["name"]) + abs(a["width"] - b["width"]) / 4
 
@@ -43,6 +57,9 @@ def confident_choice(scores, ceiling, margin):
 
 
 def match_voice(member_ids, portraits, manual, rows):
+    if not rows or not member_ids:
+        return {}
+    row_colors = [bytes(row["rgb"]) for row in rows]
     # Manual matches also require a unique local row. A visually identical
     # pair must not receive the same microphone indication.
     proposed = {}
@@ -50,7 +67,7 @@ def match_voice(member_ids, portraits, manual, rows):
         if peer not in member_ids:
             continue
         scores = [
-            (name_distance(reference, row) + distance(reference["rgb"], row["rgb"]) / 6, i)
+            (name_distance(reference, row) + portrait_distance(bytes(reference["rgb"]), row_colors[i]) / 6, i)
             for i, row in enumerate(rows)
         ]
         candidate = confident_choice(scores, 7, 2)
@@ -63,10 +80,11 @@ def match_voice(member_ids, portraits, manual, rows):
     }
     # Automatic matching is mutual: one unambiguous API portrait must
     # prefer this row and this row must prefer that same API portrait.
-    known = {peer: photo for peer, photo in portraits.items()
+    known = {peer: tuple(bytes(variant) for variant in photo) for peer, photo in portraits.items()
              if peer in member_ids and photo and peer not in manual}
     available = [i for i in range(len(rows)) if i not in reserved]
-    matrix = {i: [(min(distance(variant,rows[i]["rgb"]) for variant in photo), peer) for peer, photo in known.items()]
+    matrix = {i: [(min(portrait_distance(variant, row_colors[i]) for variant in photo), peer)
+                  for peer, photo in known.items()]
               for i in available}
     row_choices = {i: confident_choice(column, 19, 7) for i, column in matrix.items()}
     for column, peer in enumerate(known):
