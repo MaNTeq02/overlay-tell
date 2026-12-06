@@ -17,7 +17,7 @@ import (
 )
 
 const releaseRepo = "MaNTeq02/overlay-tell"
-const appVersion = "1.4.8"
+const appVersion = "1.4.9"
 const updateLimit = 32 << 20
 
 type releaseAsset struct {
@@ -45,7 +45,15 @@ func releaseVersion(tag string) ([3]uint64, error) {
 
 func latestUpdate(client *http.Client, installed, filename string) (releaseAsset, error) {
 	const base = "https://raw.githubusercontent.com/" + releaseRepo + "/"
-	resp, err := client.Get(base + "main/downloads/update.json")
+	// The mutable manifest can stay cached on GitHub's CDN. The binaries
+	// below still use immutable commit URLs and retain normal caching.
+	url := base + "main/downloads/update.json?check=" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return releaseAsset{}, err
+	}
+	req.Header.Set("Cache-Control", "no-cache")
+	resp, err := client.Do(req)
 	if err != nil {
 		return releaseAsset{}, err
 	}
@@ -69,14 +77,15 @@ func latestUpdate(client *http.Client, installed, filename string) (releaseAsset
 	if err != nil {
 		return releaseAsset{}, err
 	}
-	newer := false
 	for i := range next {
-		if next[i] != current[i] {
-			newer = next[i] > current[i]
+		if next[i] < current[i] {
+			return releaseAsset{}, fmt.Errorf("گیت‌هاب فهرست نسخهٔ قدیمی‌تر (%s) را برگرداند. دوباره تلاش کن.", release.Tag)
+		}
+		if next[i] > current[i] {
 			break
 		}
 	}
-	if !newer {
+	if next == current {
 		return releaseAsset{}, nil
 	}
 	if _, err := hex.DecodeString(release.Revision); err != nil || len(release.Revision) != 40 {

@@ -3,15 +3,53 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+type manifestTransport func(*http.Request) (*http.Response, error)
+
+func (transport manifestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return transport(req)
+}
+
+func TestUpdateCheckBypassesManifestCache(t *testing.T) {
+	const commit = "0123456789abcdef0123456789abcdef01234567"
+	const filename = "TelegramCallOverlay.exe"
+	checks := map[string]bool{}
+	client := &http.Client{Transport: manifestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/"+releaseRepo+"/main/downloads/update.json" {
+			t.Fatalf("unexpected manifest path %s", req.URL.Path)
+		}
+		check := req.URL.Query().Get("check")
+		if check == "" || checks[check] || req.Header.Get("Cache-Control") != "no-cache" {
+			t.Fatalf("manifest request can be cached: %s %v", req.URL, req.Header)
+		}
+		checks[check] = true
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+			fmt.Sprintf(`{"version":"1.4.9","revision":"%s","assets":[{"name":"%s","size":12,"digest":"sha256:%064x"}]}`,
+				commit, filename, 1),
+		))}, nil
+	})}
+	update, err := latestUpdate(client, "1.4.8", filename)
+	if err != nil || update.URL != "https://raw.githubusercontent.com/"+releaseRepo+"/"+commit+"/downloads/"+filename {
+		t.Fatalf("update=%+v error=%v", update, err)
+	}
+	if update, err := latestUpdate(client, "1.4.9", filename); err != nil || update.Name != "" {
+		t.Fatalf("same version: update=%+v error=%v", update, err)
+	}
+	if _, err := latestUpdate(client, "1.4.10", filename); err == nil {
+		t.Fatal("an older manifest was treated as up to date")
+	}
+}
 
 func TestVerifiedUpdateDownload(t *testing.T) {
 	data := "replacement executable fixture"
