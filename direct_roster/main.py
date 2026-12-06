@@ -18,29 +18,21 @@ from python_socks import ProxyError, ProxyConnectionError, ProxyTimeoutError
 from telethon import TelegramClient, errors, events, types
 
 from call_data import LiveRoster, Member, Roster, call_for, incoming_call_message, read_groups, read_roster
-from cards import KEY, IDLE, SPEAKING, SIZES, CompactCards
+from cards import KEY, IDLE, SPEAKING, SIZES, CompactCards, native_window
 from hybrid import decode_portrait, listen_to_capture, match_voice
 from network import default_route, failure_text
 from proxy_dialog import ProxyDialog
 
 
 SESSION_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TelegramRosterAPI"
+OPACITY_PATH = SESSION_DIR / "background-opacity.txt"
 
 
-def click_through(window):
-    if os.name != "nt":
-        return
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    user32.GetParent.argtypes = [wintypes.HWND]
-    user32.GetParent.restype = wintypes.HWND
-    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-    user32.GetWindowLongW.restype = ctypes.c_long
-    user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
-    user32.SetWindowLongW.restype = ctypes.c_long
-    hwnd = user32.GetParent(window.winfo_id()) or window.winfo_id()
-    style = user32.GetWindowLongW(hwnd, -20)
-    # WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT
-    user32.SetWindowLongW(hwnd, -20, style | 0x080800A0)
+def load_opacity():
+    try:
+        return min(100, max(0, int(OPACITY_PATH.read_text(encoding="utf-8"))))
+    except (OSError, ValueError):
+        return 100
 
 
 class TelegramSource:
@@ -300,6 +292,8 @@ class App:
         self.route = default_route()
         self.side = tk.StringVar(value="راست")
         self.size = tk.StringVar(value="کوچک")
+        self.initial_opacity = load_opacity()
+        self.opacity_text = tk.StringVar(value=f"{self.initial_opacity}٪")
         self.count = tk.StringVar()
         self.groups_note = tk.StringVar()
         self.note = tk.StringVar(value="برای اتصال، API ID و API Hash برنامهٔ تلگرام خودت را وارد کن.")
@@ -338,27 +332,31 @@ class App:
         size.bind("<<ComboboxSelected>>", lambda _: self.draw())
         ttk.Button(bar, text="صفحهٔ بعد", command=lambda: self.page(1)).pack(side="left")
         ttk.Button(bar, text="صفحهٔ قبل", command=lambda: self.page(-1)).pack(side="left", padx=6)
-        ttk.Label(panel, textvariable=self.count, anchor="e").grid(row=6, column=0, columnspan=3, sticky="ew")
+        opacity_bar = ttk.Frame(panel)
+        opacity_bar.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(0, 8))
+        ttk.Label(opacity_bar, text="پس‌زمینهٔ نام‌ها").pack(side="right", padx=(8, 0))
+        ttk.Label(opacity_bar, textvariable=self.opacity_text, width=6, anchor="center").pack(side="left")
+        self.opacity_slider = ttk.Scale(opacity_bar, from_=0, to=100)
+        self.opacity_slider.set(self.initial_opacity)
+        self.opacity_slider.configure(command=self.change_opacity)
+        self.opacity_slider.pack(fill="x", expand=True)
+        ttk.Label(panel, textvariable=self.count, anchor="e").grid(row=7, column=0, columnspan=3, sticky="ew")
         ttk.Label(panel, textvariable=self.note, wraplength=500, justify="right", anchor="e").grid(
-            row=7, column=0, columnspan=3, sticky="ew", pady=4,
+            row=8, column=0, columnspan=3, sticky="ew", pady=4,
         )
         if self.hybrid:
             self.manual_ids = []
             self.manual_choices = ttk.Combobox(panel, state="readonly", width=39)
-            self.manual_choices.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-            ttk.Button(panel, text="تطبیق دستی", command=self.arm_manual).grid(row=8, column=2, padx=(8, 0))
+            self.manual_choices.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+            ttk.Button(panel, text="تطبیق دستی", command=self.arm_manual).grid(row=9, column=2, padx=(8, 0))
             self.capture_button = ttk.Button(panel, text="انتخاب پنجرهٔ تماس (۴ ثانیه)",
                                              command=self.request_capture, state="disabled")
-            self.capture_button.grid(row=9, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+            self.capture_button.grid(row=10, column=0, columnspan=3, sticky="ew", pady=(6, 0))
             ttk.Label(panel, textvariable=self.voice_note, wraplength=500, justify="right",
-                      anchor="e").grid(row=10, column=0, columnspan=3, sticky="ew", pady=6)
+                      anchor="e").grid(row=11, column=0, columnspan=3, sticky="ew", pady=6)
         self.overlay = tk.Toplevel(root)
-        self.overlay.withdraw()
-        self.overlay.overrideredirect(True)
-        self.overlay.attributes("-topmost", True)
         self.cards = CompactCards(self.overlay)
-        self.overlay.update_idletasks()
-        click_through(self.overlay)
+        self.cards.set_opacity(self.initial_opacity)
         self.poll()
         if port is not None:
             self.root.after_idle(self.announce_startup, port, token)
@@ -369,6 +367,11 @@ class App:
         self.root.after(800, lambda: self.root.attributes("-topmost", False))
         threading.Thread(target=listen_to_capture, args=(port, token, self.events, self.hybrid),
                          daemon=True).start()
+
+    def change_opacity(self, value):
+        percent = round(float(value))
+        self.opacity_text.set(f"{percent}٪")
+        self.cards.set_opacity(percent)
 
     def route_caption(self):
         return f"تنظیمات اتصال • {self.route.label}"
@@ -560,7 +563,7 @@ class App:
                     generation, notice = data
                     if generation >= self.generation:
                         self.note.set(notice)
-                        self.overlay.withdraw()
+                        self.cards.hide()
                 elif kind == "roster":
                     generation, name, roster = data
                     if generation < self.generation:
@@ -610,7 +613,7 @@ class App:
                 self.manual_choices.set("")
         if not members and not self.call_message:
             self.cards.clear()
-            self.overlay.withdraw()
+            self.cards.hide()
             self.count.set("عضوی برای نمایش دریافت نشده.")
             return
         scale = SIZES[self.size.get()]
@@ -628,14 +631,16 @@ class App:
         width, height = self.cards.paint(visible, self.avatar_photos, side, scale,
                                          live_voice=self.hybrid, message=message)
         x = screen_w - width - 16 if side == "راست" else 16
-        self.overlay.geometry(f"{width}x{height}+{x}+20")
-        if not self.overlay.winfo_ismapped():
-            self.overlay.deiconify()
-            self.overlay.lift()
-            click_through(self.overlay)
+        self.cards.place(f"{width}x{height}+{x}+20")
         self.refresh_voice()
 
     def close(self):
+        if self.cards.opacity != self.initial_opacity:
+            try:
+                SESSION_DIR.mkdir(parents=True, exist_ok=True)
+                OPACITY_PATH.write_text(str(self.cards.opacity), encoding="utf-8")
+            except OSError:
+                pass
         if self.poll_id:
             self.root.after_cancel(self.poll_id)
         future = asyncio.run_coroutine_threadsafe(self.source.shutdown(), self.source.loop)
@@ -667,6 +672,35 @@ def smoke_test(root, app):
         if app.overlay.winfo_rgb(color) != app.overlay.winfo_rgb(KEY):
             raise RuntimeError(f"The canvas transparency color is {color!r}")
     cards = app.cards
+    app.opacity_slider.set(37)
+    root.update()
+    if not cards.background.winfo_ismapped() or cards.opacity != 37 or app.opacity_text.get() != "37٪":
+        raise RuntimeError("The name background did not respond to the opacity slider")
+    if os.name == "nt":
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetLayeredWindowAttributes.argtypes = [
+            wintypes.HWND, ctypes.POINTER(wintypes.COLORREF),
+            ctypes.POINTER(wintypes.BYTE), ctypes.POINTER(wintypes.DWORD),
+        ]
+        user32.GetLayeredWindowAttributes.restype = wintypes.BOOL
+        opacity, flags = wintypes.BYTE(), wintypes.DWORD()
+        behind = native_window(user32, cards.background)
+        front = native_window(user32, app.overlay)
+        if (not user32.GetLayeredWindowAttributes(behind, None, ctypes.byref(opacity), ctypes.byref(flags))
+                or flags.value & 3 != 3 or abs(opacity.value - 94) > 1):
+            raise RuntimeError(f"Windows background alpha flags={flags.value} opacity={opacity.value}")
+        if (not user32.GetLayeredWindowAttributes(front, None, ctypes.byref(opacity), ctypes.byref(flags))
+                or not flags.value & 1 or (flags.value & 2 and opacity.value != 255)):
+            raise RuntimeError("The name and avatar layer was faded")
+        user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+        user32.GetWindow.restype = wintypes.HWND
+        if user32.GetWindow(behind, 3) != front:  # GW_HWNDPREV
+            raise RuntimeError("The name background was not directly under the name layer")
+    app.opacity_slider.set(0)
+    root.update()
+    if cards.background.winfo_ismapped() or not app.overlay.winfo_ismapped():
+        raise RuntimeError("Turning off the name background also hid the overlay")
+    app.opacity_slider.set(37)
     app.call_message = (5, 11, "نیکا", "سلام 👋")
     app.draw()
     if not any(cards.canvas.type(item) == "text" and cards.canvas.itemcget(item, "text") == "سلام 👋"
@@ -693,7 +727,8 @@ def smoke_test(root, app):
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
         root.update()
-        if app.overlay.geometry().endswith("+16+20") and app.overlay.winfo_width() > normal_width:
+        if (app.overlay.geometry().endswith("+16+20") and app.overlay.winfo_width() > normal_width
+                and cards.background.geometry() == app.overlay.geometry()):
             break
         time.sleep(0.01)
     else:
@@ -703,8 +738,9 @@ def smoke_test(root, app):
         raise RuntimeError("Second page is inaccessible")
     root.iconify()
     root.update()
-    if not app.overlay.winfo_ismapped():
-        raise RuntimeError("Minimizing settings hid the overlay")
+    if not app.overlay.winfo_ismapped() or not cards.background.winfo_ismapped():
+        raise RuntimeError("Minimizing settings hid an overlay layer")
+    app.opacity_slider.set(app.initial_opacity)
     app.close()
 
 

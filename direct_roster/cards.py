@@ -1,4 +1,6 @@
 """Compact, click-through participant cards for the Windows overlay."""
+import ctypes
+from ctypes import wintypes
 from dataclasses import dataclass
 import os
 import tkinter as tk
@@ -14,6 +16,27 @@ SIZES = {"کوچک": 85, "معمولی": 100, "بزرگ": 120}
 BAR_HEIGHTS = ((3, 6, 4), (5, 9, 6), (7, 12, 9))
 
 
+def native_window(user32, window):
+    user32.GetParent.argtypes = [wintypes.HWND]
+    user32.GetParent.restype = wintypes.HWND
+    hwnd = window.winfo_id()
+    return user32.GetParent(hwnd) or hwnd
+
+
+def click_through(window):
+    if os.name != "nt":
+        return
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetWindowLongW.restype = ctypes.c_long
+    user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+    user32.SetWindowLongW.restype = ctypes.c_long
+    hwnd = native_window(user32, window)
+    style = user32.GetWindowLongW(hwnd, -20)
+    # WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT
+    user32.SetWindowLongW(hwnd, -20, style | 0x080800A0)
+
+
 @dataclass
 class Card:
     photo: int
@@ -27,14 +50,55 @@ class Card:
 
 class CompactCards:
     def __init__(self, window):
-        window.configure(bg=KEY)
-        if os.name == "nt":
-            window.attributes("-transparentcolor", KEY)
-        self.canvas = tk.Canvas(window, bg=KEY, highlightthickness=0, borderwidth=0)
-        self.canvas.pack(fill="both", expand=True)
+        self.window = window
+        self.background = tk.Toplevel(window.master)
+        self.background_shapes = self.make_layer(self.background)
+        self.canvas = self.make_layer(window)
         self.name_font = tkfont.Font(self.canvas, family="Segoe UI", weight="bold")
         self.cards = {}
         self.diameter = 0
+        self.opacity = 100
+
+    @staticmethod
+    def make_layer(window):
+        window.withdraw()
+        window.overrideredirect(True)
+        window.configure(bg=KEY)
+        window.attributes("-topmost", True)
+        if os.name == "nt":
+            window.attributes("-transparentcolor", KEY)
+        canvas = tk.Canvas(window, bg=KEY, highlightthickness=0, borderwidth=0)
+        canvas.pack(fill="both", expand=True)
+        window.update_idletasks()
+        click_through(window)
+        return canvas
+
+    def place(self, geometry):
+        self.window.geometry(geometry)
+        self.background.geometry(geometry)
+        if not self.window.winfo_ismapped():
+            self.window.deiconify()
+            self.window.lift()
+            click_through(self.window)
+        self.show_background()
+
+    def show_background(self):
+        if self.opacity and self.cards and self.window.winfo_ismapped() and not self.background.winfo_ismapped():
+            self.background.deiconify()
+            click_through(self.background)
+            self.background.lower(self.window)
+
+    def hide(self):
+        self.window.withdraw()
+        self.background.withdraw()
+
+    def set_opacity(self, percent):
+        self.opacity = percent
+        self.background.attributes("-alpha", percent / 100)
+        if percent == 0:
+            self.background.withdraw()
+        else:
+            self.show_background()
 
     @staticmethod
     def pitch(scale):
@@ -60,9 +124,9 @@ class CompactCards:
             radius = height / 2
             center_y = top + radius
             center_x = right - radius
-            self.canvas.create_oval(left, top, left + height, top + height, fill=CARD, width=0)
-            self.canvas.create_oval(right - height, top, right, top + height, fill=CARD, width=0)
-            self.canvas.create_rectangle(left + radius, top, center_x, top + height, fill=CARD, width=0)
+            self.background_shapes.create_oval(left, top, left + height, top + height, fill=CARD, width=0)
+            self.background_shapes.create_oval(right - height, top, right, top + height, fill=CARD, width=0)
+            self.background_shapes.create_rectangle(left + radius, top, center_x, top + height, fill=CARD, width=0)
 
             outline = self.diameter / 2 + 1
             ring = self.canvas.create_oval(
@@ -93,10 +157,13 @@ class CompactCards:
                                     (body, "#f3f6fa", top + pitch)):
                 self.canvas.create_text(right - 12, y, text=value, anchor="e",
                                         fill=color, font=self.name_font)
+        if not members:
+            self.background.withdraw()
         return width, total_height
 
     def clear(self):
         self.canvas.delete("all")
+        self.background_shapes.delete("all")
         self.cards.clear()
 
     def fit_name(self, name, limit):
