@@ -1,15 +1,15 @@
 {
-  "revision": "cc032fc424f540bc2d7b8ea53094bf1548c6d514",
+  "revision": "e4219fb5455291dfc5bb491defb9a2c013e0be00",
   "assets": {
     "amd64": {
       "name": "TelegramRosterAPI.exe",
-      "size": 24769823,
-      "digest": "sha256:001707c8a47b82b3d461fad7c72b6c3d219cbf7f843e86d0e7c2727bbefbede2"
+      "size": 24775904,
+      "digest": "sha256:4074e2d0cd2e87d88c543d9d9a6e5344a903fe7a463a9619362ed2ff6554b4ad"
     },
     "arm64": {
       "name": "TelegramRosterAPI-arm64.exe",
-      "size": 19738489,
-      "digest": "sha256:c030006309eeb352f4a71978060288073b916d6acfae20071a4721e25efa4e75"
+      "size": 19741454,
+      "digest": "sha256:88473f9933bf0a4acf8d29eb3113f2c58aa83b45c2a37c0b22394dd45467b2a5"
     }
   }
 }
