@@ -17,7 +17,7 @@ from PIL import Image
 from python_socks import ProxyError, ProxyConnectionError, ProxyTimeoutError
 from telethon import TelegramClient, errors, events, types
 
-from call_data import LiveRoster, Member, Roster, call_for, incoming_call_message, read_groups, read_roster
+from call_data import CallMessage, LiveRoster, Member, Roster, call_for, incoming_call_message, read_groups, read_roster
 from cards import KEY, IDLE, SPEAKING, SIZES, CompactCards, native_window
 from credentials import load_credentials, parse_credentials, save_credentials
 from hybrid import decode_portrait, listen_to_capture, match_voice
@@ -27,6 +27,8 @@ from proxy_dialog import ProxyDialog
 
 SESSION_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TelegramRosterAPI"
 OPACITY_PATH = SESSION_DIR / "background-opacity.txt"
+CALL_MESSAGE_LIMIT = 6
+CALL_MESSAGE_SECONDS = 25
 
 
 def load_opacity():
@@ -308,7 +310,7 @@ class App:
         self.roster = Roster()
         self.call_id = None
         self.call_name = ""
-        self.call_message = None
+        self.call_messages = {}
         self.message_timer = None
         self.offset = 0
         self.page_size = 1
@@ -525,7 +527,7 @@ class App:
         self.qr_image = None
 
     def poll(self):
-        portraits_changed = False
+        portraits_changed = messages_changed = False
         try:
             while True:
                 kind, data = self.events.get_nowait()
@@ -585,17 +587,21 @@ class App:
                     self.groups_note.set("گروه تماس را انتخاب کن." if data else "گروهی برای نمایش پیدا نشد.")
                 elif kind == "call_message":
                     generation, call_id, message = data
-                    if (generation, call_id) == (self.generation, self.call_id):
-                        self.clear_call_message()
-                        self.call_message = (call_id, *message)
-                        self.message_timer = self.root.after(8000, self.expire_call_message)
-                        self.draw()
+                    if call_id is not None and (generation, call_id) == (self.generation, self.call_id):
+                        previous, expires = self.call_messages.get(
+                            message.message_id, (None, time.monotonic() + CALL_MESSAGE_SECONDS),
+                        )
+                        if message != previous:
+                            self.call_messages[message.message_id] = (message, expires)
+                            if len(self.call_messages) > CALL_MESSAGE_LIMIT:
+                                self.call_messages.pop(next(iter(self.call_messages)))
+                            messages_changed = True
                 elif kind == "delete_call_messages":
                     generation, call_id, deleted = data
-                    if (generation == self.generation and self.call_message
-                            and self.call_message[0] == call_id and self.call_message[1] in deleted):
-                        self.clear_call_message()
-                        self.draw()
+                    if (generation, call_id) == (self.generation, self.call_id):
+                        for message_id in deleted:
+                            if self.call_messages.pop(message_id, None) is not None:
+                                messages_changed = True
                 elif kind == "note":
                     generation, notice = data
                     if generation == self.generation:
@@ -605,7 +611,9 @@ class App:
                     if generation < self.generation:
                         continue
                     self.generation, self.call_id, self.call_name = generation, call_id, name
-                    self.clear_call_message()
+                    if self.call_messages:
+                        self.call_messages.clear()
+                        messages_changed = True
                     self.offset = 0
                     self.manual.clear()
                     self.manual_peer = None
@@ -624,21 +632,32 @@ class App:
                                   if roster.listeners_hidden or roster.incomplete else "")
         except Empty:
             pass
-        if portraits_changed:
+        if messages_changed:
+            self.refresh_messages()
+        elif portraits_changed:
             self.refresh_voice()
         interval = 8 if self.capture_socket is not None or self.selected_group is not None else 35
         self.poll_id = self.root.after(interval, self.poll)
 
-    def clear_call_message(self):
+    def refresh_messages(self):
         if self.message_timer is not None:
             self.root.after_cancel(self.message_timer)
-        self.message_timer = None
-        self.call_message = None
-
-    def expire_call_message(self):
-        self.message_timer = None
-        self.clear_call_message()
+            self.message_timer = None
+        now = time.monotonic()
+        while self.call_messages:
+            first = next(iter(self.call_messages))
+            _, expires = self.call_messages[first]
+            if expires > now:
+                self.message_timer = self.root.after(
+                    max(1, round((expires - now) * 1000)), self.expire_messages,
+                )
+                break
+            self.call_messages.pop(first)
         self.draw()
+
+    def expire_messages(self):
+        self.message_timer = None
+        self.refresh_messages()
 
     def page(self, direction):
         if self.roster.members:
@@ -657,15 +676,20 @@ class App:
             self.manual_choices["values"] = [f"{m.name} ({m.peer_id})" for m in members]
             if selected not in self.manual_choices["values"]:
                 self.manual_choices.set("")
-        if not members and not self.call_message:
+        if not members and not self.call_messages:
             self.cards.clear()
             self.cards.hide()
             self.count.set("عضوی برای نمایش دریافت نشده.")
             return
         scale = SIZES[self.size.get()]
         screen_h, screen_w = self.root.winfo_screenheight(), self.root.winfo_screenwidth()
-        # Reserve room for a message so incoming text never changes the roster page.
-        self.page_size = max(1, (screen_h - 118) // self.cards.pitch(scale) - 2)
+        # Fix the page capacity for a given screen and scale so a burst
+        # of chat messages does not move the roster to a different page.
+        self.cards.set_scale(scale)
+        pitch = self.cards.pitch(scale)
+        available = max(pitch, screen_h - 68)
+        capacity = max(0, min(CALL_MESSAGE_LIMIT, (available - pitch) // self.cards.message_pitch(scale)))
+        self.page_size = max(1, (available - capacity * self.cards.message_pitch(scale)) // pitch)
         self.offset = min(self.offset, max(0, len(members) - 1)) // self.page_size * self.page_size
         visible = members[self.offset:self.offset+self.page_size]
         total = self.roster.reported_count
@@ -673,9 +697,9 @@ class App:
         self.count.set(f"{self.call_name} • {label} • {self.offset+1} تا {self.offset+len(visible)}"
                        if members else "عضوی برای نمایش دریافت نشده.")
         side = self.side.get()
-        message = self.call_message[2:] if self.call_message else None
+        messages = [message for message, _ in self.call_messages.values()]
         width, height = self.cards.paint(visible, self.avatar_photos, side, scale,
-                                         live_voice=self.hybrid, message=message)
+                                         live_voice=self.hybrid, messages=messages[-capacity:] if capacity else ())
         x = screen_w - width - 16 if side == "راست" else 16
         self.cards.place(f"{width}x{height}+{x}+20")
         self.refresh_voice()
@@ -692,6 +716,8 @@ class App:
                 pass
         if self.poll_id:
             self.root.after_cancel(self.poll_id)
+        if self.message_timer is not None:
+            self.root.after_cancel(self.message_timer)
         future = asyncio.run_coroutine_threadsafe(self.source.shutdown(), self.source.loop)
         try:
             future.result(timeout=2)
@@ -768,16 +794,42 @@ def smoke_test(root, app):
     if cards.background.winfo_ismapped() or not app.overlay.winfo_ismapped():
         raise RuntimeError("Turning off the name background also hid the overlay")
     app.opacity_slider.set(37)
-    app.call_message = (5, 11, "نیکا", "سلام 👋")
+    initial_page_size = app.page_size
+    messages = [CallMessage(i, 0, "علی", f"پیام {i} 👋") for i in range(1, 7)]
+    for message in (*messages, messages[-1]):
+        app.events.put(("call_message", (1, 5, message)))
+    deadline = time.monotonic() + 2
+    while len(app.call_messages) < 6 and time.monotonic() < deadline:
+        root.update()
+        time.sleep(0.01)
+    rendered = [cards.canvas.itemcget(item, "text") for item in cards.canvas.find_withtag("message_text")]
+    if rendered != [message.text for message in messages] or app.page_size != initial_page_size:
+        raise RuntimeError(f"Burst of call messages was dropped, reordered, or moved the roster: {rendered}")
+    right_avatar = cards.canvas.coords(cards.cards[0].photo)[0]
+    right_message_avatar = cards.canvas.coords(cards.avatars[0][1].photo)[0]
+    app.side.set("چپ")
     app.draw()
-    if not any(cards.canvas.type(item) == "text" and cards.canvas.itemcget(item, "text") == "سلام 👋"
-               for item in cards.canvas.find_all()):
-        raise RuntimeError("The API message did not reach the overlay")
-    left, top, right, bottom = cards.canvas.coords("message_background")
-    text_width = max(cards.name_font.measure("سلام 👋"), cards.name_font.measure("نیکا"))
-    if not text_width < right - left <= text_width + 24 or bottom - top >= 60:
-        raise RuntimeError("A short call message used more space than its contents")
-    app.expire_call_message()
+    if (cards.canvas.coords(cards.cards[0].photo)[0] >= right_avatar
+            or cards.canvas.coords(cards.avatars[0][1].photo)[0] >= right_message_avatar):
+        raise RuntimeError("The member and message avatars did not move to the left side of their cards")
+    app.side.set("راست")
+    app.draw()
+    if (cards.canvas.coords(cards.cards[0].photo)[0] != right_avatar
+            or cards.canvas.coords(cards.avatars[0][1].photo)[0] != right_message_avatar):
+        raise RuntimeError("The member and message avatars did not return to the right side")
+    app.events.put(("delete_call_messages", (1, 5, [3])))
+    deadline = time.monotonic() + 2
+    while 3 in app.call_messages and time.monotonic() < deadline:
+        root.update()
+        time.sleep(0.01)
+    if list(app.call_messages) != [1, 2, 4, 5, 6]:
+        raise RuntimeError("Deleting a message removed the wrong entries")
+    app.call_messages[1] = (messages[0], time.monotonic() - 1)
+    app.refresh_messages()
+    if list(app.call_messages) != [2, 4, 5, 6]:
+        raise RuntimeError("An expired message cleared other live messages")
+    app.call_messages.clear()
+    app.refresh_messages()
     card = cards.cards[0]
     cards.set_photo(0, Image.new("RGB", (72, 72), "#c34f29"))
     if not cards.canvas.itemcget(card.photo, "image"):
@@ -813,12 +865,12 @@ def smoke_test(root, app):
         raise RuntimeError("Minimizing settings hid an overlay layer")
     app.events.put(("call_changed", (1, 6, app.call_name)))
     app.events.put(("roster", (1, 5, fixture)))
-    app.events.put(("call_message", (1, 5, (11, "Old caller", "Message from an ended call"))))
+    app.events.put(("call_message", (1, 5, CallMessage(11, 0, "Old caller", "Message from an ended call"))))
     deadline = time.monotonic() + 2
     while app.call_id != 6 and time.monotonic() < deadline:
         root.update()
         time.sleep(0.01)
-    if app.call_id != 6 or app.overlay.winfo_ismapped() or app.call_message is not None or app.roster.members:
+    if app.call_id != 6 or app.overlay.winfo_ismapped() or app.call_messages or app.roster.members:
         raise RuntimeError("An ended call leaked its roster or message into the next call")
     app.opacity_slider.set(app.initial_opacity)
     app.close()

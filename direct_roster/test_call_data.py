@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, call, patch
 
 from telethon import errors, functions, types
 
-from call_data import Member, call_for, incoming_call_message, read_groups, read_roster
+from call_data import CallMessage, Member, call_for, incoming_call_message, read_groups, read_roster
 
 
 class MockTelegram:
@@ -30,9 +30,9 @@ class CallDataTest(unittest.IsolatedAsyncioTestCase):
         message = types.GroupCallMessage(11, sender, datetime.now(timezone.utc), body)
         update = types.UpdateGroupCallMessage(call, message)
         self.assertEqual(incoming_call_message(call, update, (Member(3, "نیکا", False),)),
-                         (11, "نیکا", "سلام 👋"))
+                         CallMessage(11, 3, "نیکا", "سلام 👋"))
         update._entities = {3: types.User(3, first_name="نیکا")}
-        self.assertEqual(incoming_call_message(call, update, ()), (11, "نیکا", "سلام 👋"))
+        self.assertEqual(incoming_call_message(call, update, ()), CallMessage(11, 3, "نیکا", "سلام 👋"))
         self.assertIsNone(incoming_call_message(types.InputGroupCall(9, 7), update, ()))
         self.assertIsNone(incoming_call_message(call, types.UpdateDeleteGroupCallMessages(call, [11]), ()))
 

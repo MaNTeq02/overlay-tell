@@ -21,6 +21,14 @@ class Roster:
     portrait_entities: dict = field(default_factory=dict, compare=False, repr=False)
 
 
+@dataclass(frozen=True)
+class CallMessage:
+    message_id: int
+    peer_id: int
+    sender: str
+    text: str
+
+
 def display_name(entity):
     return " ".join(utils.get_display_name(entity).split())
 
@@ -36,7 +44,7 @@ def incoming_call_message(call, update, members):
     if not sender:
         entity = getattr(update, "_entities", {}).get(peer)
         sender = (display_name(entity) if entity else "") or f"عضو {peer}"
-    return message.id, sender, message.message.text
+    return CallMessage(message.id, peer, sender, message.message.text)
 
 
 async def read_groups(client, report_wait):
