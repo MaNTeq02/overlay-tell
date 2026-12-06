@@ -33,8 +33,8 @@ func addSettings(hwnd, instance uintptr) {
 		settingsPath = filepath.Join(root, "TelegramSpeakerOverlay", "settings.json")
 	}
 	prefs = readPreferences(settingsPath)
-	addControl(hwnd, instance, "STATIC", "جای کارت", 2, 414, 139, 88, 21, 0)
-	positionBox = addControl(hwnd, instance, "COMBOBOX", "", 0x00210003, 238, 135, 162, 100, sideID)
+	addControl(hwnd, instance, "STATIC", "جای کارت", 2, 449, 282, 54, 22, 0)
+	positionBox = addControl(hwnd, instance, "COMBOBOX", "", 0x00210003, 286, 278, 156, 100, sideID)
 	for _, s := range []string{"بالا سمت راست", "بالا سمت چپ"} {
 		sendControl(positionBox, 0x143, 0, uintptr(unsafe.Pointer(utf16(s))))
 	}
@@ -43,16 +43,16 @@ func addSettings(hwnd, instance uintptr) {
 		side = 1
 	}
 	sendControl(positionBox, 0x14e, side, 0)
-	sizeText = addControl(hwnd, instance, "STATIC", "", 2, 365, 182, 138, 22, 0)
+	sizeText = addControl(hwnd, instance, "STATIC", "", 2, 193, 282, 82, 22, 0)
 	init := [2]uint32{8, 4} // ICC_BAR_CLASSES
 	syscall.NewLazyDLL("comctl32.dll").NewProc("InitCommonControlsEx").Call(uintptr(unsafe.Pointer(&init[0])))
-	sizeSlider = addControl(hwnd, instance, "msctls_trackbar32", "", 0x10001, 25, 176, 327, 38, sizeID)
+	sizeSlider = addControl(hwnd, instance, "msctls_trackbar32", "", 0x10001, 34, 277, 153, 33, sizeID)
 	sendControl(sizeSlider, 0x406, 1, uintptr(50|200<<16)) // TBM_SETRANGE
 	sendControl(sizeSlider, 0x414, 25, 0)
 	sendControl(sizeSlider, 0x417, 0, 5)
 	sendControl(sizeSlider, 0x405, 1, uintptr(prefs.Percent))
 	setText(sizeText, fmt.Sprintf("اندازه  %d%%", prefs.Percent))
-	settingsWarning = addControl(hwnd, instance, "STATIC", gameDisplayHint, 2, 12, 303, 490, 24, 0)
+	settingsWarning = addControl(hwnd, instance, "STATIC", gameDisplayHint, 2, 33, 319, 470, 24, 0)
 }
 func changedSettings() {
 	prefs.Left = sendControl(positionBox, 0x147, 0, 0) == 1

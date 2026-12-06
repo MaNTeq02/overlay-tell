@@ -97,10 +97,27 @@ func telegramWindow(handle uintptr) targetWindow {
 
 func addControl(parent, instance uintptr, class, title string, style, x, y, width, height, id uintptr) uintptr {
 	const childVisible = 0x50000000
-	handle, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(utf16(class))), uintptr(unsafe.Pointer(utf16(title))), childVisible|style,
-		x, y, width, height, parent, id, instance, 0)
-	font, _, _ := gdi32.NewProc("GetStockObject").Call(17) // DEFAULT_GUI_FONT
-	user32.NewProc("SendMessageW").Call(handle, 0x0030, font, 1)
+	bounds := rect{int32(x), int32(y), int32(x + width), int32(y + height)}
+	native := bounds
+	theme := mainTheme
+	styled := theme != nil && theme.window == parent
+	var font uintptr
+	if styled {
+		native = theme.pixels(bounds)
+		font = theme.font(0)
+		if theme.dark && class == "BUTTON" {
+			style = style&^0xf | 0xb // BS_OWNERDRAW keeps native keyboard and mouse handling.
+		}
+	} else {
+		font, _, _ = gdi32.NewProc("GetStockObject").Call(17)
+	}
+	handle, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(utf16(class))), uintptr(unsafe.Pointer(utf16(title))),
+		childVisible|style, uintptr(native.left), uintptr(native.top),
+		uintptr(native.right-native.left), uintptr(native.bottom-native.top), parent, id, instance, 0)
+	sendControl(handle, 0x0030, font, 1)
+	if styled {
+		theme.controls = append(theme.controls, settingsControl{handle: handle, bounds: bounds})
+	}
 	return handle
 }
 
@@ -417,6 +434,14 @@ func badgeProc(hwnd, msg, w, l uintptr) uintptr {
 	return r
 }
 func windowProc(hwnd, msg, w, l uintptr) uintptr {
+	if theme := mainTheme; theme != nil && theme.window == hwnd {
+		if result, handled := theme.handle(msg, w, l); handled {
+			return result
+		}
+		if msg == 0x02e0 && l != 0 { // WM_DPICHANGED
+			theme.changeDPI(int32(w&0xffff), (*rect)(unsafe.Pointer(l)))
+		}
+	}
 	switch msg {
 	case wmGameChanged, 0x007e, 0x001a, 0x02e0: // foreground, display, work area or DPI change
 		updateGameView(time.Now(), true)
@@ -584,6 +609,10 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 			stream = nil
 		}
 		surface.close()
+		if theme := mainTheme; theme != nil && theme.window == hwnd {
+			mainTheme = nil
+			theme.close()
+		}
 		user32.NewProc("DestroyWindow").Call(badge)
 		user32.NewProc("PostQuitMessage").Call(0)
 		return 0
@@ -618,7 +647,7 @@ func main() {
 		}
 	}
 	mainWindow, _, _ = createWindow.Call(0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerControl"))), uintptr(unsafe.Pointer(utf16("Telegram Speaker Overlay "+appVersion))),
-		0x00CA0000, 0x80000000, 0x80000000, 540, 510, 0, 0, instance, 0)
+		settingsStyle, 0x80000000, 0x80000000, settingsWidth, settingsHeight, 0, 0, instance, 0)
 	// WS_EX_LAYERED | TRANSPARENT | NOACTIVATE | TOOLWINDOW: mouse and
 	// keyboard input continue to go to the app underneath the speaker badges.
 	badge, _, _ = createWindow.Call(0x080800A0, uintptr(unsafe.Pointer(utf16("TelegramSpeakerBadge"))), 0, 0x80000000, 0, 0, 1, 1, 0, 0, instance, 0)
@@ -631,33 +660,44 @@ func main() {
 		defer user32.NewProc("UnhookWinEvent").Call(hook)
 	}
 
-	ok, _, _ := user32.NewProc("RegisterHotKey").Call(mainWindow, hotkeyID, 0x4003, 'T')
-	addControl(mainWindow, instance, "STATIC", "ماوس را روی اسم یکی از اعضا در فهرست تماس گروهی ببر.", 2, 12, 16, 490, 28, 0)
-	hint := "همان‌جا Ctrl + Alt + T را بزن. برای توقف دوباره همین کلیدها را بزن."
-	if ok == 0 {
-		hint = "میان‌بر در دسترس نیست. از دکمهٔ انتخاب تماس استفاده کن."
+	mainTheme = createSettingsTheme(mainWindow)
+	label := func(title string, x, y, width, height uintptr, font int) uintptr {
+		h := addControl(mainWindow, instance, "STATIC", title, 2, x, y, width, height, 0)
+		mainTheme.setFont(h, font)
+		return h
 	}
-	addControl(mainWindow, instance, "STATIC", hint, 2, 12, 46, 490, 28, 0)
-	toggleButton = addControl(mainWindow, instance, "BUTTON", "انتخاب تماس با ماوس (۴ ثانیه)", 0x10000, 235, 83, 268, 34, buttonID)
-	backgroundButton = addControl(mainWindow, instance, "BUTTON", "تماس در پس‌زمینه", 0x10000, 25, 83, 194, 34, backgroundID)
-	user32.NewProc("EnableWindow").Call(backgroundButton, 0)
+	label("اورلی تماس تلگرام", 207, 16, 290, 40, 2)
+	updateButton = addControl(mainWindow, instance, "BUTTON", "به‌روزرسانی از گیت‌هاب", 0x10000, 20, 18, 176, 34, updateID)
+
+	label("راه‌اندازی تماس", 33, 82, 470, 24, 1)
+	hybridButton = addControl(mainWindow, instance, "BUTTON", hybridRosterLabel, 0x10000, 32, 110, 472, 34, hybridRosterID)
+	toggleButton = addControl(mainWindow, instance, "BUTTON", "انتخاب تماس با ماوس (۴ ثانیه)", 0x10000, 273, 152, 231, 34, buttonID)
+	rosterAPIButton = addControl(mainWindow, instance, "BUTTON", rosterAPILabel, 0x10000, 32, 152, 231, 34, rosterAPIID)
+	hint := "برای انتخاب تصویری، نشانگر را روی عضو ببر و Ctrl + Alt + T را بزن."
+	if ok, _, _ := user32.NewProc("RegisterHotKey").Call(mainWindow, hotkeyID, 0x4003, 'T'); ok == 0 {
+		hint = "برای انتخاب تصویری، از دکمهٔ «انتخاب تماس با ماوس» استفاده کن."
+	}
+	label(hint, 33, 191, 470, 32, 0)
+
+	label("ظاهر روی صفحه", 33, 248, 470, 24, 1)
 	addSettings(mainWindow, instance)
+
+	label("کنترل‌های تماس", 33, 370, 470, 24, 1)
+	backgroundButton = addControl(mainWindow, instance, "BUTTON", "تماس در پس‌زمینه", 0x10000, 273, 396, 231, 34, backgroundID)
+	user32.NewProc("EnableWindow").Call(backgroundButton, 0)
 	emojiCaption := "پیام و ایموجی تماس"
 	if ok, _, _ := user32.NewProc("RegisterHotKey").Call(mainWindow, emojiHotkey, 0x4003, 'E'); ok != 0 {
 		emojiCaption += "  (Ctrl + Alt + E)"
 	}
-	addControl(mainWindow, instance, "BUTTON", emojiCaption, 0x10000, 25, 218, 285, 34, emojiID)
-	updateButton = addControl(mainWindow, instance, "BUTTON", "به‌روزرسانی از گیت‌هاب", 0x10000, 325, 218, 178, 34, updateID)
-	scanRosterButton = addControl(mainWindow, instance, "BUTTON", "خواندن همهٔ اعضا", 0x10000, 25, 337, 234, 33, scanRosterID)
+	addControl(mainWindow, instance, "BUTTON", emojiCaption, 0x10000, 32, 396, 231, 34, emojiID)
+	scanRosterButton = addControl(mainWindow, instance, "BUTTON", "خواندن همهٔ اعضا", 0x10000, 32, 438, 231, 34, scanRosterID)
 	nextLabel := "صفحهٔ بعد اعضا"
 	if ok, _, _ := user32.NewProc("RegisterHotKey").Call(mainWindow, nextRosterHotkey, 0x4003, 'N'); ok != 0 {
 		nextLabel += " (Ctrl + Alt + N)"
 	}
-	addControl(mainWindow, instance, "BUTTON", nextLabel, 0x10000, 270, 337, 233, 33, nextRosterID)
-	rosterAPIButton = addControl(mainWindow, instance, "BUTTON", rosterAPILabel, 0x10000, 25, 380, 478, 33, rosterAPIID)
-	hybridButton = addControl(mainWindow, instance, "BUTTON", hybridRosterLabel, 0x10000, 25, 422, 478, 33, hybridRosterID)
+	addControl(mainWindow, instance, "BUTTON", nextLabel, 0x10000, 273, 438, 231, 34, nextRosterID)
 	user32.NewProc("RegisterHotKey").Call(mainWindow, hybridPickHotkey, 0x4003, 'J')
-	statusLabel = addControl(mainWindow, instance, "STATIC", "آمادهٔ انتخاب تماس", 2, 12, 263, 490, 34, 0)
+	statusLabel = label("آمادهٔ انتخاب تماس", 33, 507, 449, 34, 0)
 	user32.NewProc("SetTimer").Call(mainWindow, 1, 160, 0)
 	user32.NewProc("ShowWindow").Call(mainWindow, 1)
 	var msg message
@@ -665,6 +705,12 @@ func main() {
 		ret, _, _ := user32.NewProc("GetMessageW").Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
 		if int32(ret) <= 0 {
 			return
+		}
+		if msg.id >= 0x0100 && msg.id <= 0x0109 {
+			handled, _, _ := user32.NewProc("IsDialogMessageW").Call(mainWindow, uintptr(unsafe.Pointer(&msg)))
+			if handled != 0 {
+				continue
+			}
 		}
 		user32.NewProc("TranslateMessage").Call(uintptr(unsafe.Pointer(&msg)))
 		user32.NewProc("DispatchMessageW").Call(uintptr(unsafe.Pointer(&msg)))

@@ -145,6 +145,13 @@ func TestTransparentNameplates(t *testing.T) {
 	if white < 12 {
 		t.Fatal("speaker name not visible")
 	}
+	leftImage := badgeImage(f, ps, 96, 400, 200, true)
+	for i := range ps {
+		c := leftImage.RGBAAt(21, 21+i*47)
+		if c.R != 199 || c.G != 72 || c.B != uint8(60+i*96) {
+			t.Fatal("the left-aligned card did not move its portrait", i, c)
+		}
+	}
 	if badgeImage(f, nil, 96, 400, 200, false) != nil {
 		t.Fatal("unexpected output while silent")
 	}

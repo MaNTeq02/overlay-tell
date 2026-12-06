@@ -17,7 +17,7 @@ const (
 	rosterAPIID         = 128
 	wmRosterAPILaunched = wmUpdateReady + 1
 	wmRosterAPIProgress = wmUpdateProgress + 1
-	rosterAPILabel      = "فهرست مستقیم تلگرام (بدون خواندن تصویر)"
+	rosterAPILabel      = "فهرست مستقیم تلگرام"
 	rosterVerifying     = 101
 	rosterWaiting       = 102
 )

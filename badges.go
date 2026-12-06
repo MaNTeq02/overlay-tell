@@ -37,26 +37,34 @@ func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int,
 			left = 0
 		}
 		cx, cy := float64(left+l.width)-float64(height)/2, float64(top)+float64(height)/2
-		photoRadius := float64(dp(16))
-		plate := color.NRGBA{18, 30, 44, 239}
-		ring, bars := color.NRGBA{74, 222, 129, 255}, color.NRGBA{111, 226, 153, 255}
-		if p.idle {
-			ring = color.NRGBA{128, 139, 153, 255}
-			bars = color.NRGBA{159, 169, 182, 255}
+		if leftEdge {
+			cx = float64(left) + float64(height)/2
 		}
-		rad := float64(dp(8))
-		topEdge, bottomEdge := float64(top+dp(5))+rad, float64(top+height-dp(5))-rad
-		leftEdge := float64(left) + rad
+		photoRadius := float64(dp(16))
+		plate := color.NRGBA{19, 32, 51, 246}
+		border := color.NRGBA{42, 60, 85, 250}
+		ring, bars := color.NRGBA{89, 229, 171, 255}, color.NRGBA{118, 229, 196, 255}
+		if p.idle {
+			ring = color.NRGBA{115, 134, 157, 255}
+			bars = color.NRGBA{145, 161, 181, 255}
+		}
+		rad := float64(dp(9))
+		topEdge, bottomEdge := float64(top+dp(4))+rad, float64(top+height-dp(4))-rad
+		plateLeft, plateRight := float64(left)+rad, cx
+		if leftEdge {
+			plateLeft, plateRight = cx, float64(left+l.width)-rad
+		}
 		for y := top; y < top+height; y++ {
 			for x := left; x < left+l.width; x++ {
 				px, py := float64(x)+0.5, float64(y)+0.5
 				// A short rounded label meets an independently outlined photo.
-				dx := px - max(leftEdge, min(px, cx))
+				dx := px - max(plateLeft, min(px, plateRight))
 				dy := py - max(topEdge, min(py, bottomEdge))
-				cover := clamp01(rad + 0.5 - math.Sqrt(dx*dx+dy*dy))
-				blend(dst, x, y, plate, cover)
+				distance := math.Sqrt(dx*dx + dy*dy)
+				blend(dst, x, y, border, clamp01(rad+0.5-distance))
+				blend(dst, x, y, plate, clamp01(rad-0.5-distance))
 				dx, dy = px-cx, py-cy
-				if dx < -photoRadius-3*scale-1 {
+				if math.Abs(dx) > photoRadius+3*scale+1 {
 					continue
 				}
 				dist := math.Sqrt(dx*dx + dy*dy)
@@ -83,6 +91,9 @@ func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int,
 			}
 			h := dp(bar)
 			x := left + dp(8) + k*dp(3)
+			if leftEdge {
+				x = left + l.width - dp(9) - k*dp(3)
+			}
 			for y := (height - h) / 2; y < (height-h)/2+h; y++ {
 				for xx := x; xx < x+dp(1.5); xx++ {
 					blend(dst, xx, top+y, bars, 1)
@@ -90,6 +101,9 @@ func badgeImage(f callFrame, people []participant, dpi, maxWidth, maxHeight int,
 			}
 		}
 		x0, y0 := left+dp(23), top+(height-l.nameH)/2
+		if leftEdge {
+			x0 = left + height + dp(8)
+		}
 		opacityScale, inkThreshold := 174.0, 5.0
 		if p.faded {
 			opacityScale, inkThreshold = 75, 10

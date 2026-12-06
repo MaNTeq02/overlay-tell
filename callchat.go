@@ -390,11 +390,19 @@ func callOverlayImage(f callFrame, rows []participant, chat []image.Rectangle, d
 		r := chat[len(chat)-1-k]
 		x0 := edge(sz.X)
 		y += gap
-		radius := min(7*zoom*unit, float64(sz.Y)/2, float64(sz.X)/2)
+		sourceWidth := float64(r.Dx()) / unit
+		photoColumn := min(24, sourceWidth)
+		radius := min(9*zoom*unit, float64(sz.Y)/2, float64(sz.X)/2)
 		for yy := 0; yy < sz.Y; yy++ {
 			for xx := 0; xx < sz.X; xx++ {
 				u, v := (float64(xx)+0.5)/float64(sz.X), (float64(yy)+0.5)/float64(sz.Y)
-				c := f.sample(r, u, v)
+				sx := u * sourceWidth
+				if !left {
+					// Move the portrait column to the right while keeping both
+					// the profile photo and text oriented as drawn by Telegram.
+					sx = math.Mod(sx+photoColumn, sourceWidth)
+				}
+				c := f.sample(r, sx/sourceWidth, v)
 				// Redraw the message on one consistent rounded surface. Keep
 				// the sender portrait and coloured glyphs, suppress dim UI
 				// showing through Telegram's translucent bubble.
@@ -404,9 +412,9 @@ func callOverlayImage(f callFrame, rows []participant, chat []image.Rectangle, d
 				if dx*dx+dy*dy > radius*radius {
 					continue
 				}
-				sx, sy := u*float64(r.Dx())/unit, v*float64(r.Dy())/unit
+				sy := v * float64(r.Dy()) / unit
 				photo := (sx-12)*(sx-12)+(sy-12)*(sy-12) <= 100
-				out := color.RGBA{24, 33, 46, 255}
+				out := color.RGBA{23, 41, 65, 255}
 				if photo || (sx >= 24 && max(c.R, c.G, c.B) > 78) {
 					out = color.RGBA(c)
 				}
