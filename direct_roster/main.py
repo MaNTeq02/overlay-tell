@@ -17,7 +17,7 @@ from PIL import Image
 from python_socks import ProxyError, ProxyConnectionError, ProxyTimeoutError
 from telethon import TelegramClient, errors, events, types
 
-from call_data import LiveRoster, Member, Roster, call_for, read_groups, read_roster
+from call_data import LiveRoster, Member, Roster, call_for, incoming_call_message, read_groups, read_roster
 from cards import KEY, IDLE, SPEAKING, SIZES, CompactCards
 from hybrid import decode_portrait, listen_to_capture, match_voice
 from network import default_route, failure_text
@@ -183,6 +183,20 @@ class TelegramSource:
                 self.events.put(("roster", (generation, name, state.roster)))
 
         client.add_event_handler(on_participants, listener)
+
+        async def on_message(update):
+            if call is None or state is None or generation != self.generation or update.call.id != call.id:
+                return
+            if isinstance(update, types.UpdateDeleteGroupCallMessages):
+                self.events.put(("delete_call_messages", (generation, call.id, update.messages)))
+                return
+            message = incoming_call_message(call, update, state.roster.members)
+            if message:
+                self.events.put(("call_message", (generation, call.id, message)))
+
+        client.add_event_handler(on_message, events.Raw(types=(
+            types.UpdateGroupCallMessage, types.UpdateDeleteGroupCallMessages,
+        )))
         try:
             while True:
                 try:
@@ -240,6 +254,7 @@ class TelegramSource:
             if portrait_job:
                 portrait_job.cancel()
             client.remove_event_handler(on_participants, listener)
+            client.remove_event_handler(on_message)
 
     async def shutdown(self):
         if self.group_task:
@@ -272,6 +287,8 @@ class App:
         self.generation = 0
         self.roster = Roster()
         self.call_name = ""
+        self.call_message = None
+        self.message_timer = None
         self.offset = 0
         self.page_size = 1
         self.qr_window = None
@@ -420,7 +437,10 @@ class App:
             self.last_pick = 0
         if epoch == self.ignored_epoch:
             return
+        had_rows = bool(self.local_rows)
         self.local_rows = data.get("rows") or []
+        if had_rows and not self.local_rows and self.manual_peer is None:
+            self.voice_note.set("برای تشخیص صحبت، پنجرهٔ تماس باید باز باشد.")
         if data.get("pick") and data["pick_serial"] > self.last_pick:
             self.last_pick = data["pick_serial"]
             if self.manual_peer is not None:
@@ -523,6 +543,19 @@ class App:
                     else:
                         self.groups.set("")
                     self.groups_note.set("گروه تماس را انتخاب کن." if data else "گروهی برای نمایش پیدا نشد.")
+                elif kind == "call_message":
+                    generation, call_id, message = data
+                    if generation == self.generation:
+                        self.clear_call_message()
+                        self.call_message = (call_id, *message)
+                        self.message_timer = self.root.after(8000, self.expire_call_message)
+                        self.draw()
+                elif kind == "delete_call_messages":
+                    generation, call_id, deleted = data
+                    if (generation == self.generation and self.call_message
+                            and self.call_message[0] == call_id and self.call_message[1] in deleted):
+                        self.clear_call_message()
+                        self.draw()
                 elif kind == "note":
                     generation, notice = data
                     if generation >= self.generation:
@@ -533,6 +566,7 @@ class App:
                     if generation < self.generation:
                         continue
                     if generation != self.generation:
+                        self.clear_call_message()
                         self.offset = 0
                         self.generation = generation
                         self.portraits.clear()
@@ -545,6 +579,17 @@ class App:
         except Empty:
             pass
         self.poll_id = self.root.after(35, self.poll)
+
+    def clear_call_message(self):
+        if self.message_timer is not None:
+            self.root.after_cancel(self.message_timer)
+        self.message_timer = None
+        self.call_message = None
+
+    def expire_call_message(self):
+        self.message_timer = None
+        self.clear_call_message()
+        self.draw()
 
     def page(self, direction):
         if self.roster.members:
@@ -563,21 +608,25 @@ class App:
             self.manual_choices["values"] = [f"{m.name} ({m.peer_id})" for m in members]
             if selected not in self.manual_choices["values"]:
                 self.manual_choices.set("")
-        if not members:
+        if not members and not self.call_message:
             self.cards.clear()
             self.overlay.withdraw()
             self.count.set("عضوی برای نمایش دریافت نشده.")
             return
         scale = SIZES[self.size.get()]
         screen_h, screen_w = self.root.winfo_screenheight(), self.root.winfo_screenwidth()
-        self.page_size = max(1, (screen_h - 118) // self.cards.pitch(scale))
-        self.offset = min(self.offset, len(members) - 1) // self.page_size * self.page_size
+        # Reserve room for a message so incoming text never changes the roster page.
+        self.page_size = max(1, (screen_h - 118) // self.cards.pitch(scale) - 2)
+        self.offset = min(self.offset, max(0, len(members) - 1)) // self.page_size * self.page_size
         visible = members[self.offset:self.offset+self.page_size]
         total = self.roster.reported_count
         label = f"{len(members)} عضو" + (f" از {total}" if total > len(members) else "")
-        self.count.set(f"{self.call_name} • {label} • {self.offset+1} تا {self.offset+len(visible)}")
+        self.count.set(f"{self.call_name} • {label} • {self.offset+1} تا {self.offset+len(visible)}"
+                       if members else "عضوی برای نمایش دریافت نشده.")
         side = self.side.get()
-        width, height = self.cards.paint(visible, self.avatar_photos, side, scale, live_voice=self.hybrid)
+        message = self.call_message[2:] if self.call_message else None
+        width, height = self.cards.paint(visible, self.avatar_photos, side, scale,
+                                         live_voice=self.hybrid, message=message)
         x = screen_w - width - 16 if side == "راست" else 16
         self.overlay.geometry(f"{width}x{height}+{x}+20")
         if not self.overlay.winfo_ismapped():
@@ -618,6 +667,12 @@ def smoke_test(root, app):
         if app.overlay.winfo_rgb(color) != app.overlay.winfo_rgb(KEY):
             raise RuntimeError(f"The canvas transparency color is {color!r}")
     cards = app.cards
+    app.call_message = (5, 11, "نیکا", "سلام 👋")
+    app.draw()
+    if not any(cards.canvas.type(item) == "text" and cards.canvas.itemcget(item, "text") == "سلام 👋"
+               for item in cards.canvas.find_all()):
+        raise RuntimeError("The API message did not reach the overlay")
+    app.expire_call_message()
     card = cards.cards[0]
     cards.set_photo(0, Image.new("RGB", (72, 72), "#c34f29"))
     if not cards.canvas.itemcget(card.photo, "image"):

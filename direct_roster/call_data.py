@@ -25,6 +25,20 @@ def display_name(entity):
     return " ".join(utils.get_display_name(entity).split())
 
 
+def incoming_call_message(call, update, members):
+    if not isinstance(update, types.UpdateGroupCallMessage) or update.call.id != call.id:
+        return None
+    message = update.message
+    peer = utils.get_peer_id(message.from_id)
+    if not message.message.text.strip():
+        return None
+    sender = next((member.name for member in members if member.peer_id == peer), "")
+    if not sender:
+        entity = getattr(update, "_entities", {}).get(peer)
+        sender = (display_name(entity) if entity else "") or f"عضو {peer}"
+    return message.id, sender, message.message.text
+
+
 async def read_groups(client, report_wait):
     dialogs = aiter(client.iter_dialogs())
     groups = []

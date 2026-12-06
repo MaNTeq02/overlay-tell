@@ -4,6 +4,7 @@ import "time"
 
 type backgroundCall struct {
 	active, minimized, hidden, wasTopmost bool
+	paused                                bool
 	sawOtherForeground                    bool
 	retryAfter                            time.Time
 }
@@ -34,6 +35,10 @@ func (b *backgroundCall) enter(minimized bool) {
 }
 
 func (b *backgroundCall) leave(activate bool) {
+	if b.paused && activate && sourceValid() {
+		user32.NewProc("ShowWindowAsync").Call(source.handle, 9) // SW_RESTORE
+		user32.NewProc("SetForegroundWindow").Call(source.handle)
+	}
 	if b.active && sourceValid() {
 		h := source.handle
 		if b.wasTopmost {

@@ -248,6 +248,19 @@ func tick() {
 	}
 	iconic, _, _ := user32.NewProc("IsIconic").Call(source.handle)
 	visible, _, _ := user32.NewProc("IsWindowVisible").Call(source.handle)
+	if iconic != 0 && (hybridBridge != nil || background.paused) {
+		if !background.paused {
+			resetFrames()
+			background.paused = true
+			setText(backgroundButton, "بازگرداندن پنجرهٔ تماس")
+			status("تماس مینی‌مایز است. تشخیص تصویری صحبت پس از بازگرداندن ادامه می‌یابد.")
+		}
+		return
+	}
+	if background.paused {
+		background.paused = false
+		setText(backgroundButton, "تماس در پس‌زمینه")
+	}
 	if iconic != 0 || visible == 0 {
 		if !background.active || now.After(background.retryAfter) {
 			resetFrames()
@@ -526,8 +539,10 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 			return 0
 		case backgroundID:
 			if sourceValid() {
-				if background.active {
+				if background.paused || background.active {
 					background.leave(true)
+				} else if hybridBridge != nil {
+					user32.NewProc("ShowWindowAsync").Call(source.handle, 7) // SW_SHOWMINNOACTIVE
 				} else {
 					background.enter(false)
 				}

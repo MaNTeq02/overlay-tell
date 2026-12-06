@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, call, patch
 
 from telethon import errors, functions, types
 
-from call_data import call_for, read_groups, read_roster
+from call_data import Member, call_for, incoming_call_message, read_groups, read_roster
 
 
 class MockTelegram:
@@ -23,6 +23,19 @@ def participant(peer, *, muted=False, left=False):
 
 
 class CallDataTest(unittest.IsolatedAsyncioTestCase):
+    def test_only_text_updates_for_the_selected_call_are_displayed(self):
+        call = types.InputGroupCall(5, 7)
+        sender = types.PeerUser(3)
+        body = types.TextWithEntities("سلام 👋", [])
+        message = types.GroupCallMessage(11, sender, datetime.now(timezone.utc), body)
+        update = types.UpdateGroupCallMessage(call, message)
+        self.assertEqual(incoming_call_message(call, update, (Member(3, "نیکا", False),)),
+                         (11, "نیکا", "سلام 👋"))
+        update._entities = {3: types.User(3, first_name="نیکا")}
+        self.assertEqual(incoming_call_message(call, update, ()), (11, "نیکا", "سلام 👋"))
+        self.assertIsNone(incoming_call_message(types.InputGroupCall(9, 7), update, ()))
+        self.assertIsNone(incoming_call_message(call, types.UpdateDeleteGroupCallMessages(call, [11]), ()))
+
     async def test_group_discovery_waits_and_resumes_the_pending_page(self):
         wait_initial = errors.FloodWaitError(request=None, capture=3)
         wait_next_page = errors.FloodWaitError(request=None, capture=7)

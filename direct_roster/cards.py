@@ -40,7 +40,7 @@ class CompactCards:
     def pitch(scale):
         return round(39 * scale / 100)
 
-    def paint(self, members, photos, side, scale, *, live_voice):
+    def paint(self, members, photos, side, scale, *, live_voice, message=None):
         self.clear()
         self.name_font.configure(size=-round(13 * scale / 100))
         pitch = self.pitch(scale)
@@ -49,8 +49,10 @@ class CompactCards:
         max_name = round(138 * scale / 100)
         names = [self.fit_name(member.name, max_name) for member in members]
         widths = [height + 28 + self.name_font.measure(name) for name in names]
-        width = max(widths, default=1)
-        self.canvas.configure(width=width, height=max(1, pitch * len(members)))
+        message_width = round(280 * scale / 100) if message else 0
+        width = max(message_width, max(widths, default=1))
+        total_height = max(1, pitch * (len(members) + (2 if message else 0)))
+        self.canvas.configure(width=width, height=total_height)
         for index, (member, name, card_width) in enumerate(zip(members, names, widths)):
             left = width - card_width if side == "راست" else 0
             right = left + card_width
@@ -81,7 +83,17 @@ class CompactCards:
                                         fill=IDLE, width=2)
             self.cards[member.peer_id] = Card(photo, initial, ring, bars, (left + 8, center_y))
             self.set_photo(member.peer_id, photos.get(member.peer_id))
-        return width, max(1, pitch * len(members))
+        if message:
+            sender, body = (self.fit_name(part, message_width - 24) for part in message)
+            left = width - message_width if side == "راست" else 0
+            right = left + message_width
+            top = len(members) * pitch + 3
+            self.canvas.create_rectangle(left, top, right, total_height - 3, fill=CARD, width=0)
+            for value, color, y in ((sender, SPEAKING, top + pitch / 2),
+                                    (body, "#f3f6fa", top + pitch)):
+                self.canvas.create_text(right - 12, y, text=value, anchor="e",
+                                        fill=color, font=self.name_font)
+        return width, total_height
 
     def clear(self):
         self.canvas.delete("all")
