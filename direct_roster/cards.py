@@ -127,9 +127,16 @@ class CompactCards:
         max_name = round(138 * scale / 100)
         names = [self.fit_name(member.name, max_name) for member in members]
         widths = [height + 28 + self.name_font.measure(name) for name in names]
-        message_width = round(280 * scale / 100) if message else 0
+        message_width = message_height = 0
+        if message:
+            padding = max(4, round(7 * scale / 100))
+            line_height = self.name_font.metrics("linespace")
+            max_text = round(280 * scale / 100) - 2 * padding
+            sender, body = (self.fit_name(part, max_text) for part in message)
+            message_width = max(self.name_font.measure(sender), self.name_font.measure(body)) + 2 * padding
+            message_height = 2 * line_height + 2 * padding
         width = max(message_width, max(widths, default=1))
-        total_height = max(1, pitch * (len(members) + (2 if message else 0)))
+        total_height = max(1, pitch * len(members) + message_height)
         self.canvas.configure(width=width, height=total_height)
         for index, (member, name, card_width) in enumerate(zip(members, names, widths)):
             left = width - card_width if side == "راست" else 0
@@ -162,14 +169,15 @@ class CompactCards:
             self.cards[member.peer_id] = Card(photo, initial, ring, bars, (left + 8, center_y))
             self.set_photo(member.peer_id, photos.get(member.peer_id))
         if message:
-            sender, body = (self.fit_name(part, message_width - 24) for part in message)
             left = width - message_width if side == "راست" else 0
             right = left + message_width
-            top = len(members) * pitch + 3
-            self.canvas.create_rectangle(left, top, right, total_height - 3, fill=CARD, width=0)
-            for value, color, y in ((sender, SPEAKING, top + pitch / 2),
-                                    (body, "#f3f6fa", top + pitch)):
-                self.canvas.create_text(right - 12, y, text=value, anchor="e",
+            top = len(members) * pitch
+            self.canvas.create_rectangle(left, top, right, total_height, fill=CARD, width=0,
+                                         tags=("message_background",))
+            first_line = top + padding + line_height / 2
+            for value, color, y in ((sender, SPEAKING, first_line),
+                                    (body, "#f3f6fa", first_line + line_height)):
+                self.canvas.create_text(right - padding, y, text=value, anchor="e",
                                         fill=color, font=self.name_font)
         if not members:
             self.background.withdraw()

@@ -715,6 +715,10 @@ def smoke_test(root, app):
     if not any(cards.canvas.type(item) == "text" and cards.canvas.itemcget(item, "text") == "سلام 👋"
                for item in cards.canvas.find_all()):
         raise RuntimeError("The API message did not reach the overlay")
+    left, top, right, bottom = cards.canvas.coords("message_background")
+    text_width = max(cards.name_font.measure("سلام 👋"), cards.name_font.measure("نیکا"))
+    if not text_width < right - left <= text_width + 24 or bottom - top >= 60:
+        raise RuntimeError("A short call message used more space than its contents")
     app.expire_call_message()
     card = cards.cards[0]
     cards.set_photo(0, Image.new("RGB", (72, 72), "#c34f29"))
