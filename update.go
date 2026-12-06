@@ -18,7 +18,7 @@ import (
 )
 
 const releaseRepo = "MaNTeq02/overlay-tell"
-const appVersion = "1.4.10"
+const appVersion = "1.4.11"
 const updateLimit = 32 << 20
 
 type releaseAsset struct {

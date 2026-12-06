@@ -61,17 +61,19 @@ async def read_groups(client, report_wait):
 
 async def call_for(client, entity):
     if isinstance(entity, types.Channel):
-        full = await client(functions.channels.GetFullChannelRequest(entity))
+        request = functions.channels.GetFullChannelRequest(entity)
     else:
-        full = await client(functions.messages.GetFullChatRequest(entity.id))
+        request = functions.messages.GetFullChatRequest(entity.id)
+    full = await asyncio.wait_for(client(request), timeout=15)
     return full.full_chat.call
 
 
 async def read_roster(client, call):
     """Follow the server's cursor and key every participant by Telegram peer ID."""
-    head = await client(functions.phone.GetGroupCallRequest(call, limit=100))
+    request = functions.phone.GetGroupCallRequest(call, limit=100)
+    head = await asyncio.wait_for(client(request), timeout=15)
     if not isinstance(head.call, types.GroupCall):
-        return Roster()
+        raise errors.GroupcallInvalidError(request)
     entities = {}
     portrait_entities = {}
     participants = {}
@@ -87,7 +89,10 @@ async def read_roster(client, call):
             if name:
                 peer = utils.get_peer_id(entity)
                 entities[peer] = name
-                if getattr(getattr(entity, "photo", None), "photo_id", None):
+                if getattr(getattr(entity, "photo", None), "photo_id", None) or (
+                    isinstance(entity, (types.User, types.Chat, types.Channel))
+                    and not getattr(entity, "min", False)
+                ):
                     portrait_entities[peer] = entity
         for p in page.participants:
             peer = utils.get_peer_id(p.peer)
@@ -101,9 +106,10 @@ async def read_roster(client, call):
             incomplete = True
             break
         visited.add(offset)
-        page = await client(functions.phone.GetGroupParticipantsRequest(
+        request = functions.phone.GetGroupParticipantsRequest(
             call, ids=[], sources=[], offset=offset, limit=100,
-        ))
+        )
+        page = await asyncio.wait_for(client(request), timeout=15)
         count = page.count
         offset = page.next_offset
     return Roster(
@@ -131,7 +137,7 @@ class LiveRoster:
     def finish_refresh(self, roster):
         updates = self.refresh_updates
         self.refresh_updates = None
-        if roster.version < self.roster.version and (roster.members or roster.reported_count):
+        if roster.version < self.roster.version:
             return False
         self.roster = roster
         self.version_seen = None

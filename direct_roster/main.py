@@ -41,10 +41,18 @@ class TelegramSource:
         self.loop = asyncio.new_event_loop()
         self.client = None
         self.groups = []
+        self.connect_task = None
         self.group_task = None
         self.watch_task = None
         self.generation = 0
-        threading.Thread(target=self.loop.run_forever, daemon=True).start()
+        self.worker = threading.Thread(target=self.run_loop, daemon=True)
+        self.worker.start()
+
+    def run_loop(self):
+        try:
+            self.loop.run_forever()
+        finally:
+            self.loop.close()
 
     def submit(self, coro):
         future = asyncio.run_coroutine_threadsafe(coro, self.loop)
@@ -55,36 +63,48 @@ class TelegramSource:
             self.events.put(("error", str(future.exception())))
 
     async def connect(self, api_id, api_hash, route):
-        proxy = route.telethon_proxy()
-        if self.client:
-            await self.client.disconnect()
-        SESSION_DIR.mkdir(parents=True, exist_ok=True)
-        client = TelegramClient(
-            str(SESSION_DIR / "roster"), api_id, api_hash, proxy=proxy,
-            device_model="Telegram Roster Overlay", flood_sleep_threshold=0,
-            timeout=8, connection_retries=1,
-        )
-        self.client = client
+        if self.connect_task is not None or self.client is not None:
+            return
+        self.connect_task = asyncio.current_task()
+        client = None
+        notice = None
         try:
+            proxy = route.telethon_proxy()
+            SESSION_DIR.mkdir(parents=True, exist_ok=True)
+            client = TelegramClient(
+                str(SESSION_DIR / "roster"), api_id, api_hash, proxy=proxy,
+                device_model="Telegram Roster Overlay", flood_sleep_threshold=0,
+                timeout=8, connection_retries=1,
+            )
             await asyncio.wait_for(client.connect(), timeout=22)
             self.events.put(("connection_note", "ارتباط برقرار شد. در حال بررسی ورود…"))
             if not await asyncio.wait_for(client.is_user_authorized(), timeout=20):
-                await self.login()
+                await self.login(client)
+            self.client = client
+        except asyncio.CancelledError:
+            notice = "ورود لغو شد."
         except (OSError, ProxyError, ProxyConnectionError, ProxyTimeoutError):
-            await client.disconnect()
-            self.client = None
-            self.events.put(("error", failure_text(route)))
-            return
+            notice = failure_text(route)
         except errors.ApiIdInvalidError:
-            await client.disconnect()
-            self.client = None
-            self.events.put(("error", "تلگرام API ID یا API Hash را نپذیرفت. مقادیر صفحهٔ توسعهٔ API را بررسی کن."))
+            notice = "تلگرام API ID یا API Hash را نپذیرفت. مقادیر صفحهٔ توسعهٔ API را بررسی کن."
+        finally:
+            try:
+                if client is not None and self.client is not client:
+                    await client.disconnect()
+            finally:
+                self.connect_task = None
+        if notice is not None:
+            self.events.put(("error", notice))
             return
         self.events.put(("connected", None))
         await self.refresh_groups()
 
-    async def login(self):
-        qr = await asyncio.wait_for(self.client.qr_login(), timeout=20)
+    def cancel_connect(self):
+        if self.connect_task is not None:
+            self.connect_task.cancel()
+
+    async def login(self, client):
+        qr = await asyncio.wait_for(client.qr_login(), timeout=20)
         for attempt in range(3):
             self.events.put(("qr", qr.url))
             try:
@@ -100,7 +120,7 @@ class TelegramSource:
                 password = await answer
                 if not password:
                     raise RuntimeError("ورود لغو شد.")
-                await self.client.sign_in(password=password)
+                await asyncio.wait_for(client.sign_in(password=password), timeout=20)
                 return
         raise RuntimeError("زمان ورود با QR تمام شد.")
 
@@ -135,26 +155,26 @@ class TelegramSource:
         if self.watch_task:
             self.watch_task.cancel()
         _, name, _, entity = selected
-        self.events.put(("roster", (generation, name, Roster())))
+        self.events.put(("call_changed", (generation, None, name)))
         self.watch_task = asyncio.create_task(self.watch(generation, name, entity))
 
-    async def load_portraits(self, client, entities, generation, cache):
+    async def load_portraits(self, client, entities, generation, call_id, cache):
         for peer, entity in entities.items():
-            key = (peer, entity.photo.photo_id)
-            if key in cache:
+            photo_id = getattr(getattr(entity, "photo", None), "photo_id", None)
+            if peer in cache and cache[peer] == photo_id:
                 continue
             try:
                 blob = await asyncio.wait_for(
                     client.download_profile_photo(entity, file=bytes, download_big=False), timeout=8,
-                )
+                ) if photo_id is not None else None
                 signature, square = decode_portrait(blob) if blob else (None, None)
             except errors.FloodWaitError as exc:
                 await asyncio.sleep(max(1, exc.seconds))
                 return
-            except (OSError, ValueError, errors.RPCError):
+            except (OSError, ValueError, Image.DecompressionBombError, errors.RPCError):
                 continue
-            cache.add(key)
-            self.events.put(("portrait", (generation, peer, signature, square)))
+            cache[peer] = photo_id
+            self.events.put(("portrait", (generation, call_id, peer, signature, square)))
 
     async def watch(self, generation, name, entity):
         client = self.client
@@ -162,8 +182,20 @@ class TelegramSource:
         state = None
         refresh = asyncio.Event()
         portrait_job = None
-        portrait_cache = set()
+        portrait_cache = {}
         listener = events.Raw(types=types.UpdateGroupCallParticipants)
+
+        async def change_call(new_call):
+            nonlocal call, state, portrait_job
+            call = new_call
+            call_id = call.id if call is not None else None
+            state = LiveRoster(call_id) if call_id is not None else None
+            self.events.put(("call_changed", (generation, call_id, name)))
+            if portrait_job is not None:
+                portrait_job.cancel()
+                await asyncio.gather(portrait_job, return_exceptions=True)
+                portrait_job = None
+            portrait_cache.clear()
 
         async def on_participants(update):
             if state is None or generation != self.generation:
@@ -172,7 +204,7 @@ class TelegramSource:
             if state.receive(update):
                 refresh.set()
             if state.roster != previous:
-                self.events.put(("roster", (generation, name, state.roster)))
+                self.events.put(("roster", (generation, state.call_id, state.roster)))
 
         client.add_event_handler(on_participants, listener)
 
@@ -193,8 +225,9 @@ class TelegramSource:
             while True:
                 try:
                     if call is None:
-                        call = await call_for(client, entity)
-                        state = LiveRoster(call.id) if call is not None else None
+                        discovered = await call_for(client, entity)
+                        if discovered is not None:
+                            await change_call(discovered)
                     if state is None:
                         self.events.put(("note", (generation, "در این گروه تماس فعالی پیدا نشد.")))
                         await asyncio.sleep(6)
@@ -211,14 +244,11 @@ class TelegramSource:
                     # contains an older mute flag.
                     if state.finish_refresh(roster):
                         refresh.set()
-                    self.events.put(("roster", (generation, name, state.roster)))
+                    self.events.put(("roster", (generation, call.id, state.roster)))
                     if portrait_job is None or portrait_job.done():
                         portrait_job = asyncio.create_task(self.load_portraits(
-                            client, state.roster.portrait_entities, generation, portrait_cache,
+                            client, state.roster.portrait_entities, generation, call.id, portrait_cache,
                         ))
-                    if state.roster.reported_count == 0 and not state.roster.members:
-                        call = None
-                        state = None
                     try:
                         await asyncio.wait_for(refresh.wait(), 8 if roster.reported_count > 100 else 3)
                         # Coalesce joins/leaves and give missing versions a
@@ -227,17 +257,14 @@ class TelegramSource:
                     except asyncio.TimeoutError:
                         pass
                 except errors.GroupcallInvalidError:
-                    call = None
-                    state = None
-                    self.events.put(("roster", (generation, name, Roster())))
+                    await change_call(None)
+                    self.events.put(("note", (generation, "تماس فعلی پایان یافت. در انتظار تماس تازه…")))
                     await asyncio.sleep(3)
                 except errors.FloodWaitError as exc:
                     self.events.put(("note", (generation, f"تلگرام درخواست بعدی را تا {exc.seconds} ثانیه محدود کرده.")))
                     await asyncio.sleep(max(1, exc.seconds))
                 except (OSError, errors.RPCError) as exc:
                     self.events.put(("note", (generation, f"فهرست تازه نشد. {exc}")))
-                    call = None
-                    state = None
                     await asyncio.sleep(8)
                 except Exception as exc:
                     self.events.put(("note", (generation, f"خواندن تماس متوقف شد. {exc}")))
@@ -245,15 +272,15 @@ class TelegramSource:
         finally:
             if portrait_job:
                 portrait_job.cancel()
+                await asyncio.gather(portrait_job, return_exceptions=True)
             client.remove_event_handler(on_participants, listener)
             client.remove_event_handler(on_message)
 
     async def shutdown(self):
-        if self.group_task:
-            self.group_task.cancel()
-            await asyncio.gather(self.group_task, return_exceptions=True)
-        if self.watch_task:
-            self.watch_task.cancel()
+        tasks = [task for task in (self.connect_task, self.group_task, self.watch_task) if task is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         if self.client:
             await self.client.disconnect()
 
@@ -278,6 +305,7 @@ class App:
         self.voice_note = tk.StringVar(value="گروه را انتخاب کن، سپس همان تماس را در اورلی Go انتخاب کن.")
         self.generation = 0
         self.roster = Roster()
+        self.call_id = None
         self.call_name = ""
         self.call_message = None
         self.message_timer = None
@@ -286,6 +314,7 @@ class App:
         self.qr_window = None
         self.qr_image = None
         self.poll_id = None
+        self.closing = False
         root.title("اورلی ترکیبی تماس تلگرام" if self.hybrid else "فهرست مستقیم تماس تلگرام")
         root.minsize(515, 310)
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -423,7 +452,7 @@ class App:
             try:
                 stream.sendall(b"SELECT\n")
             except OSError:
-                self.events.put(("voice_closed", None))
+                self.events.put(("launcher_closed", None))
         threading.Thread(target=send, daemon=True).start()
 
     def arm_manual(self):
@@ -476,10 +505,15 @@ class App:
         self.qr_window = tk.Toplevel(self.root)
         self.qr_window.title("ورود به تلگرام")
         self.qr_window.transient(self.root)
+        self.qr_window.protocol("WM_DELETE_WINDOW", self.cancel_login)
         ttk.Label(self.qr_window, text="در تلگرام موبایل، Settings ← Devices ← Link Desktop Device را باز کن.",
                   padding=12).pack()
         ttk.Label(self.qr_window, image=self.qr_image, padding=12).pack()
         self.qr_window.lift()
+
+    def cancel_login(self):
+        self.close_qr()
+        self.source.loop.call_soon_threadsafe(self.source.cancel_connect)
 
     def close_qr(self):
         if self.qr_window and self.qr_window.winfo_exists():
@@ -497,23 +531,20 @@ class App:
                     if self.hybrid:
                         self.capture_socket = data
                         self.capture_button.state(["!disabled"])
-                elif kind == "launcher_failed":
+                elif kind in ("launcher_failed", "launcher_closed"):
                     self.root.after_idle(self.close)
                     return
                 elif kind == "voice":
                     self.receive_voice(data)
-                elif kind == "voice_closed":
-                    self.capture_socket = None
-                    if self.hybrid:
-                        self.capture_button.state(["disabled"])
-                    self.local_rows = []
-                    self.refresh_voice()
-                    self.voice_note.set("اتصال به تشخیص‌گر Go بسته شد.")
                 elif kind == "portrait":
-                    generation, peer, signature, square = data
-                    if generation == self.generation:
-                        self.portraits[peer] = signature
-                        self.avatar_photos[peer] = square
+                    generation, call_id, peer, signature, square = data
+                    if (generation, call_id) == (self.generation, self.call_id):
+                        if square is None:
+                            self.portraits.pop(peer, None)
+                            self.avatar_photos.pop(peer, None)
+                        else:
+                            self.portraits[peer] = signature
+                            self.avatar_photos[peer] = square
                         self.cards.set_photo(peer, square)
                         portraits_changed = True
                 elif kind == "qr":
@@ -523,7 +554,9 @@ class App:
                 elif kind == "password":
                     self.close_qr()
                     password = simpledialog.askstring("تلگرام", "رمز دومرحله‌ای تلگرام", show="•", parent=self.root)
-                    self.source.loop.call_soon_threadsafe(data.set_result, password)
+                    if self.closing:
+                        return
+                    self.source.loop.call_soon_threadsafe(set_password, data, password)
                 elif kind == "connection_note":
                     self.note.set(data)
                 elif kind == "error":
@@ -549,7 +582,7 @@ class App:
                     self.groups_note.set("گروه تماس را انتخاب کن." if data else "گروهی برای نمایش پیدا نشد.")
                 elif kind == "call_message":
                     generation, call_id, message = data
-                    if generation == self.generation:
+                    if (generation, call_id) == (self.generation, self.call_id):
                         self.clear_call_message()
                         self.call_message = (call_id, *message)
                         self.message_timer = self.root.after(8000, self.expire_call_message)
@@ -562,21 +595,27 @@ class App:
                         self.draw()
                 elif kind == "note":
                     generation, notice = data
-                    if generation >= self.generation:
+                    if generation == self.generation:
                         self.note.set(notice)
-                        self.cards.hide()
-                elif kind == "roster":
-                    generation, name, roster = data
+                elif kind == "call_changed":
+                    generation, call_id, name = data
                     if generation < self.generation:
                         continue
-                    if generation != self.generation:
-                        self.clear_call_message()
-                        self.offset = 0
-                        self.generation = generation
-                        self.portraits.clear()
-                        self.avatar_photos.clear()
-                    if (name, roster) != (self.call_name, self.roster) or (roster.members and not self.overlay.winfo_ismapped()):
-                        self.call_name, self.roster = name, roster
+                    self.generation, self.call_id, self.call_name = generation, call_id, name
+                    self.clear_call_message()
+                    self.offset = 0
+                    self.manual.clear()
+                    self.manual_peer = None
+                    self.portraits.clear()
+                    self.avatar_photos.clear()
+                    self.roster = Roster()
+                    self.draw()
+                elif kind == "roster":
+                    generation, call_id, roster = data
+                    if (generation, call_id) != (self.generation, self.call_id):
+                        continue
+                    if roster != self.roster:
+                        self.roster = roster
                         self.draw()
                     self.note.set("تلگرام بخشی از فهرست را محدود کرده یا هنوز برنگردانده."
                                   if roster.listeners_hidden or roster.incomplete else "")
@@ -639,6 +678,9 @@ class App:
         self.refresh_voice()
 
     def close(self):
+        if self.closing:
+            return
+        self.closing = True
         if self.cards.opacity != self.initial_opacity:
             try:
                 SESSION_DIR.mkdir(parents=True, exist_ok=True)
@@ -656,21 +698,34 @@ class App:
         self.root.destroy()
 
 
+def set_password(answer, password):
+    if not answer.done():
+        answer.set_result(password)
+
+
 def smoke_test(root, app):
     app.call_name = "Windows smoke test"
     members = [Member(0, "علی", False), Member(1, "یک نام طولانی‌تر برای آزمون", False)]
     members.extend(Member(i, f"عضو {i}", False) for i in range(2, 100))
-    app.roster = Roster(tuple(members), 100)
-    app.draw()
+    fixture = Roster(tuple(members), 100)
+    app.events.put(("call_changed", (1, 5, app.call_name)))
+    app.events.put(("roster", (1, 5, fixture)))
     root.update()
     deadline = time.monotonic() + 10
-    while not app.startup_ready and time.monotonic() < deadline:
+    while (not app.startup_ready or app.roster != fixture) and time.monotonic() < deadline:
         root.update()
         time.sleep(0.01)
     if not app.startup_ready:
         raise RuntimeError("The launcher's readiness check did not succeed")
     if not app.overlay.winfo_ismapped():
         raise RuntimeError("Overlay did not appear")
+    app.events.put(("note", (1, "Simulated temporary API rate limit")))
+    deadline = time.monotonic() + 2
+    while app.note.get() != "Simulated temporary API rate limit" and time.monotonic() < deadline:
+        root.update()
+        time.sleep(0.01)
+    if app.note.get() != "Simulated temporary API rate limit" or not app.overlay.winfo_ismapped():
+        raise RuntimeError("A temporary API error hid the last available roster")
     if os.name == "nt":
         color = app.overlay.attributes("-transparentcolor")
         if app.overlay.winfo_rgb(color) != app.overlay.winfo_rgb(KEY):
@@ -753,6 +808,15 @@ def smoke_test(root, app):
     root.update()
     if not app.overlay.winfo_ismapped() or not cards.background.winfo_ismapped():
         raise RuntimeError("Minimizing settings hid an overlay layer")
+    app.events.put(("call_changed", (1, 6, app.call_name)))
+    app.events.put(("roster", (1, 5, fixture)))
+    app.events.put(("call_message", (1, 5, (11, "Old caller", "Message from an ended call"))))
+    deadline = time.monotonic() + 2
+    while app.call_id != 6 and time.monotonic() < deadline:
+        root.update()
+        time.sleep(0.01)
+    if app.call_id != 6 or app.overlay.winfo_ismapped() or app.call_message is not None or app.roster.members:
+        raise RuntimeError("An ended call leaked its roster or message into the next call")
     app.opacity_slider.set(app.initial_opacity)
     app.close()
 

@@ -99,13 +99,13 @@ def listen_to_capture(port, token, events, hybrid=True):
                     raise OSError("Startup handshake was not acknowledged")
                 ready = True
                 events.put(("launcher_ready", stream if hybrid else None))
-                if hybrid:
-                    stream.settimeout(None)
-                    while line := reader.readline(256 * 1024):
+                stream.settimeout(None)
+                while line := reader.readline(256 * 1024):
+                    if hybrid:
                         events.put(("voice", json.loads(line)))
     except (OSError, ValueError):
         if not ready:
             events.put(("launcher_failed", None))
     finally:
-        if ready and hybrid:
-            events.put(("voice_closed", None))
+        if ready:
+            events.put(("launcher_closed", None))

@@ -206,19 +206,12 @@ func selectCall() {
 	minimizeOnFirstCard = true
 	source = selected
 	hybridEpoch++
-	var bounds, outer rect
-	user32.NewProc("GetWindowRect").Call(window, uintptr(unsafe.Pointer(&outer)))
-	hr, _, _ := dwmBounds.Call(window, 9, uintptr(unsafe.Pointer(&bounds)), unsafe.Sizeof(bounds))
-	// WGC normally uses the DWM extended frame bounds. Some versions of Qt
-	// include non-client borders, in which case the outer bounds match instead.
-	if int32(hr) < 0 || (int(outer.right-outer.left) == s.size.X && int(outer.bottom-outer.top) == s.size.Y) {
-		bounds = outer
-	}
-	w, h := bounds.right-bounds.left, bounds.bottom-bounds.top
-	if w <= 0 || h <= 0 {
+	bounds, ok := captureWindowBounds(window, s.size)
+	if !ok {
 		stop("محدودهٔ پنجره پیدا نشد.")
 		return
 	}
+	w, h := bounds.right-bounds.left, bounds.bottom-bounds.top
 	anchor = image.Pt(int(pos.x-bounds.left)*s.size.X/int(w), int(pos.y-bounds.top)*s.size.Y/int(h))
 	dpi, _, _ := user32.NewProc("GetDpiForWindow").Call(window)
 	captureDPI = max(96, int(dpi))
@@ -231,6 +224,19 @@ func selectCall() {
 	setText(toggleButton, "توقف اورلی")
 	status("در حال دریافت تصویر تماس…")
 }
+
+func captureWindowBounds(window uintptr, size image.Point) (rect, bool) {
+	var bounds, outer rect
+	getWindowRect.Call(window, uintptr(unsafe.Pointer(&outer)))
+	hr, _, _ := dwmBounds.Call(window, 9, uintptr(unsafe.Pointer(&bounds)), unsafe.Sizeof(bounds))
+	// Most WGC captures use DWM's frame bounds. Qt can include the outer
+	// borders, so prefer the outer bounds when they match the captured image.
+	if int32(hr) < 0 || (int(outer.right-outer.left) == size.X && int(outer.bottom-outer.top) == size.Y) {
+		bounds = outer
+	}
+	return bounds, bounds.right > bounds.left && bounds.bottom > bounds.top
+}
+
 func tick() {
 	now := time.Now()
 	if !saveAfter.IsZero() && now.After(saveAfter) {
@@ -437,16 +443,20 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 				user32.NewProc("EnableWindow").Call(rosterAPIButton, 1)
 				user32.NewProc("EnableWindow").Call(hybridButton, 1)
 			}
-			if event.finished && event.bridge != nil {
-				hybridBridge = nil
-				user32.NewProc("EnableWindow").Call(scanRosterButton, 1)
-				redrawLast()
+			if event.finished {
+				rosterBridge = nil
+				if event.bridge == hybridBridge {
+					hybridBridge = nil
+					user32.NewProc("EnableWindow").Call(scanRosterButton, 1)
+					redrawLast()
+				}
 			}
 			if event.err != nil {
 				updateDialog(hwnd, "اجرای فهرست مستقیم با خطا روبه‌رو شد.\n"+event.err.Error())
 			} else if !event.finished {
+				rosterBridge = event.bridge
 				setText(rosterAPIChosen, "پنجرهٔ فهرست باز است")
-				if event.bridge != nil {
+				if event.hybrid {
 					setText(hybridButton, "حالت ترکیبی باز است")
 					activateHybrid(event.bridge)
 				} else {
@@ -559,8 +569,8 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		}
 		return 0
 	case wmDestroy:
-		if hybridBridge != nil {
-			hybridBridge.cancel()
+		if rosterBridge != nil {
+			rosterBridge.cancel()
 		}
 		user32.NewProc("UnregisterHotKey").Call(hwnd, hybridPickHotkey)
 		saveSettings()

@@ -1,9 +1,24 @@
 package main
 
 import (
+	"image"
 	"runtime"
 	"testing"
+	"unsafe"
 )
+
+func TestCaptureBoundsUseMatchingOuterRect(t *testing.T) {
+	runtime.LockOSThread()
+	t.Cleanup(runtime.UnlockOSThread)
+	h := testWindow(t, 0x90CA0000, 0, 380, 520)
+	var outer rect
+	getWindowRect.Call(h, uintptr(unsafe.Pointer(&outer)))
+	size := image.Pt(int(outer.right-outer.left), int(outer.bottom-outer.top))
+	bounds, ok := captureWindowBounds(h, size)
+	if !ok || bounds != outer {
+		t.Fatalf("capture bounds=%+v valid=%v, expected %+v", bounds, ok, outer)
+	}
+}
 
 func TestHybridKeepsPreviouslySelectedCall(t *testing.T) {
 	runtime.LockOSThread()

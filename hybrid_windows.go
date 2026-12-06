@@ -60,15 +60,11 @@ func pickHybridMember() {
 	if root != source.handle {
 		return
 	}
-	var bounds rect
-	hr, _, _ := dwmBounds.Call(source.handle, 9, uintptr(unsafe.Pointer(&bounds)), unsafe.Sizeof(bounds))
-	if int32(hr) < 0 {
+	bounds, ok := captureWindowBounds(source.handle, stream.size)
+	if !ok {
 		return
 	}
 	width, height := bounds.right-bounds.left, bounds.bottom-bounds.top
-	if width <= 0 || height <= 0 {
-		return
-	}
 	pt := image.Pt(int(cursor.x-bounds.left)*stream.size.X/int(width), int(cursor.y-bounds.top)*stream.size.Y/int(height))
 	frame := callFrame{pixels: stream.pixels, size: stream.size}
 	for _, row := range detector.snapshotRows(frame, displayed) {

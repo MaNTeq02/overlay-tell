@@ -28,12 +28,14 @@ var rosterAPIPackages []byte
 var (
 	rosterAPIButton uintptr
 	rosterAPIChosen uintptr
+	rosterBridge    *voiceBridge
 	rosterAPIResult = make(chan rosterAPIEvent, 2)
 )
 
 type rosterAPIEvent struct {
 	err      error
 	finished bool
+	hybrid   bool
 	bridge   *voiceBridge
 }
 
@@ -63,11 +65,9 @@ func openRosterAPI(hybrid bool) {
 			post(rosterAPIEvent{err: err})
 			return
 		}
-		post(rosterAPIEvent{bridge: bridge})
+		post(rosterAPIEvent{bridge: bridge, hybrid: hybrid})
 		err = <-exited
-		if bridge != nil {
-			bridge.cancel()
-		}
+		bridge.cancel()
 		post(rosterAPIEvent{finished: true, err: err, bridge: bridge})
 	}()
 }
@@ -150,10 +150,6 @@ func startRosterAPI(path string, hybrid bool, hwnd uintptr) (*voiceBridge, <-cha
 	defer timer.Stop()
 	select {
 	case <-bridge.ready:
-		if !hybrid {
-			bridge.cancel()
-			return nil, exited, nil
-		}
 		return bridge, exited, nil
 	case err := <-exited:
 		bridge.cancel()

@@ -39,9 +39,8 @@ func openEmojiPicker() {
 	if !ok {
 		return
 	}
-	var bounds rect
-	hr, _, _ := dwmBounds.Call(source.handle, 9, uintptr(unsafe.Pointer(&bounds)), unsafe.Sizeof(bounds))
-	if int32(hr) < 0 {
+	bounds, ok := captureWindowBounds(source.handle, f.size)
+	if !ok {
 		return
 	}
 	pt := point{bounds.left + int32(math.Round(float64(pos.X)*float64(bounds.right-bounds.left)/float64(f.size.X))), bounds.top + int32(math.Round(float64(pos.Y)*float64(bounds.bottom-bounds.top)/float64(f.size.Y)))}

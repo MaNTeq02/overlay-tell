@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"time"
-	"unsafe"
 )
 
 const (
@@ -96,15 +95,12 @@ func tickRosterScan(now time.Time) {
 // Send the wheel directly to the selected call HWND over a verified member
 // row, without moving the pointer or scrolling the active game.
 func postRosterWheel(delta int16, p participant) bool {
-	if !sourceValid() {
+	if !sourceValid() || stream == nil {
 		return false
 	}
-	var r rect
-	hr, _, _ := dwmBounds.Call(source.handle, 9, uintptr(unsafe.Pointer(&r)), unsafe.Sizeof(r))
-	if int32(hr) < 0 {
-		if ok, _, _ := getWindowRect.Call(source.handle, uintptr(unsafe.Pointer(&r))); ok == 0 {
-			return false
-		}
+	r, ok := captureWindowBounds(source.handle, stream.size)
+	if !ok {
+		return false
 	}
 	x := r.left + int32((p.avatar.Min.X+p.avatar.Max.X)/2)*(r.right-r.left)/int32(stream.size.X)
 	y := r.top + int32(p.centerY)*(r.bottom-r.top)/int32(stream.size.Y)

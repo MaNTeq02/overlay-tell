@@ -123,7 +123,30 @@ class CallDataTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await call_for(client, channel), call)
         self.assertIsInstance(client.requests[0], functions.channels.GetFullChannelRequest)
 
+    async def test_discarded_call_is_distinct_from_an_empty_active_call(self):
+        call = types.InputGroupCall(5, 7)
+        closed = MockTelegram([SimpleNamespace(call=types.GroupCallDiscarded(5, 7, 42))])
+        with self.assertRaises(errors.GroupcallInvalidError):
+            await read_roster(closed, call)
+        open_call = MockTelegram([SimpleNamespace(
+            call=types.GroupCall(5, 7, 0, 30, 1),
+            users=[], chats=[], participants=[], participants_next_offset="",
+        )])
+        self.assertEqual((await read_roster(open_call, call)).reported_count, 0)
+
+
 class LiveRosterTest(unittest.TestCase):
+    def test_stale_empty_snapshot_does_not_erase_a_live_roster(self):
+        from call_data import LiveRoster, Roster
+
+        live = LiveRoster(5)
+        good = Roster((Member(11, "آرمان", False),), 1, version=7)
+        live.begin_refresh()
+        live.finish_refresh(good)
+        live.begin_refresh()
+        live.finish_refresh(Roster(version=6))
+        self.assertEqual(live.roster, good)
+
     def test_event_survives_in_flight_poll(self):
         from call_data import LiveRoster, Member, Roster
 
