@@ -86,7 +86,21 @@ class CompactCards:
         if self.opacity and self.cards and self.window.winfo_ismapped() and not self.background.winfo_ismapped():
             self.background.deiconify()
             click_through(self.background)
-            self.background.lower(self.window)
+            if os.name == "nt":
+                # Stack the Win32 wrappers. Tk's relative lowering can put
+                # override-redirect windows in different topmost positions.
+                user32 = ctypes.WinDLL("user32", use_last_error=True)
+                user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND,
+                                               ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                               wintypes.UINT]
+                user32.SetWindowPos.restype = wintypes.BOOL
+                front = native_window(user32, self.window)
+                behind = native_window(user32, self.background)
+                # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+                user32.SetWindowPos(front, wintypes.HWND(-1), 0, 0, 0, 0, 0x13)
+                user32.SetWindowPos(behind, front, 0, 0, 0, 0, 0x13)
+            else:
+                self.background.lower(self.window)
 
     def hide(self):
         self.window.withdraw()

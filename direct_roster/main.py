@@ -694,8 +694,13 @@ def smoke_test(root, app):
             raise RuntimeError("The name and avatar layer was faded")
         user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
         user32.GetWindow.restype = wintypes.HWND
-        if user32.GetWindow(behind, 3) != front:  # GW_HWNDPREV
-            raise RuntimeError("The name background was not directly under the name layer")
+        # Other topmost windows can appear during startup. Only the relative
+        # order of these two windows is significant.
+        layer = user32.GetWindow(behind, 3)  # GW_HWNDPREV
+        while layer and layer != front:
+            layer = user32.GetWindow(layer, 3)
+        if layer != front:
+            raise RuntimeError("The name background was placed above the name layer")
     app.opacity_slider.set(0)
     root.update()
     if cards.background.winfo_ismapped() or not app.overlay.winfo_ismapped():
