@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -47,7 +48,7 @@ func latestUpdate(client *http.Client, installed, filename string) (releaseAsset
 	const base = "https://raw.githubusercontent.com/" + releaseRepo + "/"
 	// The mutable manifest can stay cached on GitHub's CDN. The binaries
 	// below still use immutable commit URLs and retain normal caching.
-	url := base + "main/downloads/update.json?check=" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	url := base + "main/downloads/update.json?check=" + rand.Text()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return releaseAsset{}, err
