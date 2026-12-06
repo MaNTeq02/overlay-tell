@@ -1,6 +1,7 @@
 from tkinter import messagebox, simpledialog, ttk
 
 from network import Route
+from settings_theme import BASE
 
 MODES = {"مستقیم": "direct", "پروکسی سیستم": "system", "SOCKS5": "socks5", "HTTP": "http"}
 
@@ -11,6 +12,8 @@ class ProxyDialog(simpledialog.Dialog):
         super().__init__(parent, "تنظیمات اتصال تلگرام")
 
     def body(self, frame):
+        self.configure(background=BASE)
+        frame.configure(background=BASE)
         labels = {mode: label for label, mode in MODES.items()}
         self.mode = ttk.Combobox(frame, values=tuple(MODES), state="readonly")
         self.mode.set(labels[self.route.mode])

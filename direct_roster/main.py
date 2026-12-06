@@ -23,6 +23,7 @@ from credentials import load_credentials, parse_credentials, save_credentials
 from hybrid import decode_portrait, listen_to_capture, match_voice
 from network import default_route, failure_text
 from proxy_dialog import ProxyDialog
+from settings_theme import BASE, install_theme, section
 
 
 SESSION_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TelegramRosterAPI"
@@ -319,7 +320,7 @@ class App:
         self.poll_id = None
         self.closing = False
         root.title("اورلی ترکیبی تماس تلگرام" if self.hybrid else "فهرست مستقیم تماس تلگرام")
-        root.minsize(515, 310)
+        root.minsize(520, 460)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.route = default_route()
         self.side = tk.StringVar(value="راست")
@@ -329,69 +330,86 @@ class App:
         self.count = tk.StringVar()
         self.groups_note = tk.StringVar()
         self.note = tk.StringVar(value="برای اتصال، API ID و API Hash برنامهٔ تلگرام خودت را وارد کن.")
-        panel = ttk.Frame(root, padding=18)
+        install_theme(root)
+        panel = ttk.Frame(root, padding=(18, 12))
         panel.pack(fill="both", expand=True)
-        panel.columnconfigure(1, weight=1)
-        ttk.Label(panel, text="API ID").grid(row=0, column=0, sticky="w", pady=4)
-        self.api_id = ttk.Entry(panel)
-        self.api_id.grid(row=0, column=1, columnspan=2, sticky="ew", padx=(12, 0))
-        ttk.Label(panel, text="API Hash").grid(row=1, column=0, sticky="w", pady=4)
-        self.api_hash = ttk.Entry(panel, show="•")
-        self.api_hash.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(12, 0))
+        header = ttk.Frame(panel)
+        header.pack(fill="x", pady=(0, 10))
+        ttk.Label(header, text="حالت ترکیبی" if self.hybrid else "فهرست مستقیم",
+                  style="Title.TLabel", anchor="e").pack(side="right")
+        ttk.Label(header, text="Telegram Speaker Overlay", style="Brand.TLabel").pack(side="left")
+
+        connection = section(panel, "اتصال به تلگرام")
+        for column in (0, 1):
+            connection.columnconfigure(column, weight=1, uniform="api_fields")
+        ttk.Label(connection, text="API ID", style="Panel.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(connection, text="API Hash", style="Panel.TLabel").grid(row=0, column=1, sticky="w", padx=(8, 0))
+        self.api_id = ttk.Entry(connection, width=20)
+        self.api_id.grid(row=1, column=0, sticky="ew", pady=(2, 6))
+        self.api_hash = ttk.Entry(connection, width=26, show="•")
+        self.api_hash.grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=(2, 6))
         saved = load_credentials()
         if saved is not None:
             api_id, api_hash = saved
             self.api_id.insert(0, str(api_id))
             self.api_hash.insert(0, api_hash)
             self.note.set("کلیدهای ذخیره‌شده آماده‌اند. برای ادامه «اتصال با QR» را بزن.")
-        self.connect_button = ttk.Button(panel, text="اتصال با QR", command=self.connect)
-        self.connect_button.grid(row=2, column=2, sticky="e", pady=8)
-        self.route_button = ttk.Button(panel, text=self.route_caption(), command=self.choose_route)
-        self.route_button.grid(row=2, column=0, columnspan=2, sticky="w", pady=8)
+        self.route_button = ttk.Button(connection, text=self.route_caption(), command=self.choose_route)
+        self.route_button.grid(row=2, column=0, sticky="ew")
+        self.connect_button = ttk.Button(connection, text="اتصال با QR", command=self.connect,
+                                         style="Primary.TButton")
+        self.connect_button.grid(row=2, column=1, sticky="ew", padx=(8, 0))
 
+        call = section(panel, "گروه تماس")
+        call.columnconfigure(1, weight=1)
         self.group_ids = []
-        self.groups = ttk.Combobox(panel, state="readonly", width=40)
-        self.groups.grid(row=3, column=0, columnspan=2, sticky="ew")
+        self.groups = ttk.Combobox(call, state="readonly", width=28)
+        self.groups.grid(row=0, column=1, sticky="ew", padx=(8, 0))
         self.groups.bind("<<ComboboxSelected>>", self.select)
-        self.refresh_button = ttk.Button(panel, text="تازه‌سازی گروه‌ها", state="disabled",
+        self.refresh_button = ttk.Button(call, text="تازه‌سازی گروه‌ها", state="disabled",
                                          command=lambda: self.source.submit(self.source.refresh_groups()))
-        self.refresh_button.grid(row=3, column=2, padx=(8, 0))
-        ttk.Label(panel, textvariable=self.groups_note, anchor="e", wraplength=500,
-                  justify="right").grid(row=4, column=0, columnspan=3, sticky="ew")
-        bar = ttk.Frame(panel)
-        bar.grid(row=5, column=0, columnspan=3, sticky="ew", pady=12)
-        ttk.Label(bar, text="جای نمایش").pack(side="right", padx=6)
-        side = ttk.Combobox(bar, textvariable=self.side, values=("راست", "چپ"), state="readonly", width=6)
-        side.pack(side="right")
+        self.refresh_button.grid(row=0, column=0, sticky="w")
+        ttk.Label(call, textvariable=self.groups_note, style="Hint.TLabel", anchor="e", wraplength=480,
+                  justify="right").grid(row=1, column=0, columnspan=2, sticky="ew", pady=(3, 0))
+
+        appearance = section(panel, "نمایش روی صفحه")
+        appearance.columnconfigure(1, weight=1)
+        side = ttk.Combobox(appearance, textvariable=self.side, values=("راست", "چپ"), state="readonly", width=9)
+        ttk.Label(appearance, text="جای کارت", style="Panel.TLabel").grid(row=0, column=3, sticky="e")
+        side.grid(row=0, column=2, sticky="e", padx=(12, 6))
         side.bind("<<ComboboxSelected>>", lambda _: self.draw())
-        ttk.Label(bar, text="اندازه").pack(side="right", padx=6)
-        size = ttk.Combobox(bar, textvariable=self.size, values=tuple(SIZES), state="readonly", width=8)
-        size.pack(side="right")
+        size = ttk.Combobox(appearance, textvariable=self.size, values=tuple(SIZES), state="readonly", width=9)
+        ttk.Label(appearance, text="اندازه", style="Panel.TLabel").grid(row=0, column=1, sticky="e", padx=(6, 0))
+        size.grid(row=0, column=0, sticky="ew")
         size.bind("<<ComboboxSelected>>", lambda _: self.draw())
-        ttk.Button(bar, text="صفحهٔ بعد", command=lambda: self.page(1)).pack(side="left")
-        ttk.Button(bar, text="صفحهٔ قبل", command=lambda: self.page(-1)).pack(side="left", padx=6)
-        opacity_bar = ttk.Frame(panel)
-        opacity_bar.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(0, 8))
-        ttk.Label(opacity_bar, text="پس‌زمینهٔ نام‌ها").pack(side="right", padx=(8, 0))
-        ttk.Label(opacity_bar, textvariable=self.opacity_text, width=6, anchor="center").pack(side="left")
-        self.opacity_slider = ttk.Scale(opacity_bar, from_=0, to=100)
+        ttk.Label(appearance, text="پس‌زمینهٔ نام‌ها", style="Panel.TLabel").grid(row=1, column=3, sticky="e", pady=(8, 0))
+        ttk.Label(appearance, textvariable=self.opacity_text, style="Value.TLabel", width=5,
+                  anchor="w").grid(row=1, column=0, sticky="w", pady=(8, 0))
+        self.opacity_slider = ttk.Scale(appearance, from_=0, to=100)
         self.opacity_slider.set(self.initial_opacity)
         self.opacity_slider.configure(command=self.change_opacity)
-        self.opacity_slider.pack(fill="x", expand=True)
-        ttk.Label(panel, textvariable=self.count, anchor="e").grid(row=7, column=0, columnspan=3, sticky="ew")
-        ttk.Label(panel, textvariable=self.note, wraplength=500, justify="right", anchor="e").grid(
-            row=8, column=0, columnspan=3, sticky="ew", pady=4,
-        )
+        self.opacity_slider.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(4, 6), pady=(8, 0))
+        paging = ttk.Frame(appearance, style="Panel.TFrame")
+        paging.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(8, 0))
+        ttk.Button(paging, text="صفحهٔ بعد", command=lambda: self.page(1)).pack(side="right")
+        ttk.Button(paging, text="صفحهٔ قبل", command=lambda: self.page(-1)).pack(side="right", padx=6)
+        ttk.Label(paging, textvariable=self.count, style="Hint.TLabel", wraplength=270, anchor="e",
+                  justify="right").pack(side="left", fill="x", expand=True)
+
         if self.hybrid:
+            voice = section(panel, "تشخیص گوینده")
+            voice.columnconfigure(1, weight=1)
+            self.capture_button = ttk.Button(voice, text="انتخاب پنجرهٔ تماس (۴ ثانیه)",
+                                             command=self.request_capture, state="disabled", style="Primary.TButton")
+            self.capture_button.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 5))
             self.manual_ids = []
-            self.manual_choices = ttk.Combobox(panel, state="readonly", width=39)
-            self.manual_choices.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-            ttk.Button(panel, text="تطبیق دستی", command=self.arm_manual).grid(row=9, column=2, padx=(8, 0))
-            self.capture_button = ttk.Button(panel, text="انتخاب پنجرهٔ تماس (۴ ثانیه)",
-                                             command=self.request_capture, state="disabled")
-            self.capture_button.grid(row=10, column=0, columnspan=3, sticky="ew", pady=(6, 0))
-            ttk.Label(panel, textvariable=self.voice_note, wraplength=500, justify="right",
-                      anchor="e").grid(row=11, column=0, columnspan=3, sticky="ew", pady=6)
+            self.manual_choices = ttk.Combobox(voice, state="readonly", width=28)
+            self.manual_choices.grid(row=1, column=1, sticky="ew", padx=(8, 0))
+            ttk.Button(voice, text="تطبیق دستی", command=self.arm_manual).grid(row=1, column=0, sticky="w")
+            ttk.Label(voice, textvariable=self.voice_note, style="Hint.TLabel", wraplength=480,
+                      justify="right", anchor="e").grid(row=2, column=0, columnspan=2, sticky="ew", pady=(3, 0))
+        ttk.Label(panel, textvariable=self.note, style="Status.TLabel", wraplength=490,
+                  justify="right", anchor="e").pack(fill="x")
         self.overlay = tk.Toplevel(root)
         self.cards = CompactCards(self.overlay)
         self.cards.set_opacity(self.initial_opacity)
@@ -507,7 +525,7 @@ class App:
         image.put(" ".join("{" + " ".join("#000000" if bit else "#ffffff" for bit in row) + "}"
                            for row in matrix))
         self.qr_image = image.zoom(6, 6)
-        self.qr_window = tk.Toplevel(self.root)
+        self.qr_window = tk.Toplevel(self.root, background=BASE)
         self.qr_window.title("ورود به تلگرام")
         self.qr_window.transient(self.root)
         self.qr_window.protocol("WM_DELETE_WINDOW", self.cancel_login)
