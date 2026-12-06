@@ -19,6 +19,7 @@ from telethon import TelegramClient, errors, events, types
 
 from call_data import LiveRoster, Member, Roster, call_for, incoming_call_message, read_groups, read_roster
 from cards import KEY, IDLE, SPEAKING, SIZES, CompactCards, native_window
+from credentials import load_credentials, parse_credentials, save_credentials
 from hybrid import decode_portrait, listen_to_capture, match_voice
 from network import default_route, failure_text
 from proxy_dialog import ProxyDialog
@@ -96,7 +97,7 @@ class TelegramSource:
         if notice is not None:
             self.events.put(("error", notice))
             return
-        self.events.put(("connected", None))
+        self.events.put(("connected", save_credentials(api_id, api_hash)))
         await self.refresh_groups()
 
     def cancel_connect(self):
@@ -335,6 +336,12 @@ class App:
         ttk.Label(panel, text="API Hash").grid(row=1, column=0, sticky="w", pady=4)
         self.api_hash = ttk.Entry(panel, show="•")
         self.api_hash.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(12, 0))
+        saved = load_credentials()
+        if saved is not None:
+            api_id, api_hash = saved
+            self.api_id.insert(0, str(api_id))
+            self.api_hash.insert(0, api_hash)
+            self.note.set("کلیدهای ذخیره‌شده آماده‌اند. برای ادامه «اتصال با QR» را بزن.")
         self.connect_button = ttk.Button(panel, text="اتصال با QR", command=self.connect)
         self.connect_button.grid(row=2, column=2, sticky="e", pady=8)
         self.route_button = ttk.Button(panel, text=self.route_caption(), command=self.choose_route)
@@ -413,12 +420,8 @@ class App:
             self.note.set("مسیر اتصال انتخاب شد. برای ادامه «اتصال با QR» را بزن.")
 
     def connect(self):
-        raw_id, api_hash = self.api_id.get().strip(), self.api_hash.get().strip()
         try:
-            api_id = int(raw_id)
-            if api_id <= 0 or len(api_hash) != 32:
-                raise ValueError
-            bytes.fromhex(api_hash)
+            api_id, api_hash = parse_credentials(self.api_id.get(), self.api_hash.get())
         except ValueError:
             self.note.set("API ID و API Hash معتبر را از my.telegram.org وارد کن.")
             return
@@ -567,7 +570,7 @@ class App:
                 elif kind == "connected":
                     self.close_qr()
                     self.api_hash.delete(0, "end")
-                    self.note.set("")
+                    self.note.set("" if data else "وصل شد، اما ویندوز نتوانست کلیدهای API را ذخیره کند.")
                 elif kind == "groups_busy":
                     self.refresh_button.state(["disabled" if data else "!disabled"])
                 elif kind == "groups_note":

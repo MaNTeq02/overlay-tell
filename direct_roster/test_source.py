@@ -37,6 +37,7 @@ class TelegramSourceTest(unittest.IsolatedAsyncioTestCase):
                                  is_user_authorized=AsyncMock(return_value=True))
         route = SimpleNamespace(telethon_proxy=lambda: None)
         with patch("main.SESSION_DIR"), patch("main.TelegramClient", side_effect=[first, second]), \
+                patch("main.save_credentials", return_value=True) as save_credentials, \
                 patch.object(self.source, "refresh_groups", new_callable=AsyncMock):
             operation = self.run_source(self.source.connect(1, "fixture", route))
             await asyncio.wait_for(asyncio.wrap_future(waiting), timeout=2)
@@ -44,8 +45,10 @@ class TelegramSourceTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(operation, timeout=2)
             first.disconnect.assert_awaited_once()
             self.assertIsNone(self.source.client)
+            save_credentials.assert_not_called()
             await self.run_source(self.source.connect(1, "fixture", route))
             self.assertIs(self.source.client, second)
+            save_credentials.assert_called_once_with(1, "fixture")
         kinds = []
         while not self.events.empty():
             kinds.append(self.events.get_nowait()[0])
